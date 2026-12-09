@@ -10,8 +10,9 @@ Revision history for MCP-Data
     optional MCP::Data::Role::Backend::Vectors for similarity search.
   - MCP::Data::Backend::YAML keeps one directory per type and one YAML file
     per record, answers filtered queries and holds a cosine vector index.
-    Record files it cannot read, or whose name is no valid record id, come
-    back as warnings.
+    Record files it cannot read come back as warnings that say why (cannot
+    be read, not valid UTF-8, not valid YAML), as do files whose name is no
+    valid record id; hidden files are passed over.
   - MCP::Data::Test::Backend ships the contract test another backend runs
     to prove it fits.
   - The MCP::Data server with nine tools: type_define, type_list, type_get

@@ -31,7 +31,21 @@ sub error_code {
     : 'not an MCP::Data::Error: '.$err;
 }
 
-sub children { [ sort map { $_->basename } path(@_)->children ] }
+# { code, message } of the MCP::Data::Error the code throws; code undef otherwise
+sub error_of {
+  my ( $code ) = @_;
+  my $ok  = eval { $code->(); 1 };
+  my $err = $@;
+  return { code => undef, message => 'no exception' } if $ok;
+  return { code => undef, message => 'not an MCP::Data::Error: '.$err }
+    unless blessed($err) && $err->isa('MCP::Data::Error');
+  return { code => $err->code, message => $err->message };
+}
+
+# one line, control characters escaped: safe for diag
+sub dumped { JSON::MaybeXS->new( canonical => 1, allow_nonref => 1 )->encode( $_[0] ) }
+
+sub children {[ sort map { $_->basename } path(@_)->children ] }
 
 # a backend in <tmp>/data, with kontakt saved; keep the third value (the
 # tempdir object) in scope, or <tmp> is deleted as soon as it goes out of scope
@@ -165,6 +179,102 @@ subtest 'a record file with an invalid id as name is a warning' => sub {
   ) or diag( explain( $found->{warnings} ) );
   is( eval { $backend->count_records('kontakt') }, 2, 'count_records still counts only the good records' );
 };
+
+# k25: a name with a newline is a misnamed file like any other; the warning's id
+# is the file name without .yaml, newline included.
+subtest 'a record file whose name holds a newline is a warning' => sub {
+  my ( $backend, $dir, $parent ) = fresh();
+  $backend->create_record( 'kontakt', undef, { name => 'Eins' } );
+  $dir->child( 'kontakt', "a\nb.yaml" )->spew_utf8("name: Zeilenumbruch\n");
+
+  my $found = eval { $backend->find_records( kontakt(), undef ) };
+  diag($@) unless $found;
+  $found //= {};
+  is_deeply( [ map { $_->{id} } @{ $found->{records} // [] } ], [ qw( 0001 ) ], 'only the good record comes' );
+  is_deeply(
+    $found->{warnings},
+    [ { id => "a\nb", reason => 'file name is not a valid record id' } ],
+    'the file a<newline>b.yaml is a warning with the id a<newline>b',
+  ) or diag( dumped( $found->{warnings} ) );
+};
+
+# k25: dot files (hidden files, macOS ._ resource forks) are passed over silently.
+subtest 'files starting with a dot are passed over without a warning' => sub {
+  my ( $backend, $dir, $parent ) = fresh();
+  $backend->create_record( 'kontakt', undef, { name => 'Eins' } );
+  $dir->child( 'kontakt', '.hidden.yaml' )->spew_utf8("name: Versteckt\n");
+  $dir->child( 'kontakt', '._0001.yaml' )->spew_raw("\x00\x05\x16\x07\xff\xfe");
+
+  my $found = eval { $backend->find_records( kontakt(), undef ) };
+  diag($@) unless $found;
+  $found //= {};
+  is_deeply( [ map { $_->{id} } @{ $found->{records} // [] } ], [ qw( 0001 ) ], 'only the good record comes' );
+  is_deeply( $found->{warnings}, [], '.hidden.yaml and ._0001.yaml give no warning' )
+    or diag( dumped( $found->{warnings} ) );
+  is( eval { $backend->count_records('kontakt') }, 1, 'count_records does not count them' );
+};
+
+# k16: the reason names the cause: a file without read permission "cannot be
+# read", a file with bytes that are no UTF-8 "is not valid UTF-8"; never a path.
+subtest 'a record file that is not valid UTF-8' => sub {
+  my ( $backend, $dir, $parent ) = fresh();
+  $dir->child( 'kontakt', '0001.yaml' )->spew_raw("name: \xff\xfe\n");
+
+  my $err = error_of( sub { $backend->get_record( 'kontakt', '0001' ) } );
+  is( $err->{code}, 'unreadable_record', 'get_record throws unreadable_record' );
+  like( $err->{message}, qr/is not valid UTF-8/, 'the message says it is not valid UTF-8' );
+
+  my $found = eval { $backend->find_records( kontakt(), undef ) } // {};
+  like( ( $found->{warnings} // [] )->[0]{reason} // '', qr/is not valid UTF-8/,
+    'find_records warns that it is not valid UTF-8' );
+};
+
+SKIP: {
+  skip 'running as root: a file without read permission is still readable', 2 if $> == 0;
+
+  subtest 'a record file without read permission' => sub {
+    my ( $backend, $dir, $parent ) = fresh();
+    $backend->create_record( 'kontakt', undef, { name => 'Eins' } );
+    $backend->create_record( 'kontakt', undef, { name => 'Zwei' } );
+    my $file = $dir->child( 'kontakt', '0002.yaml' );
+    $file->chmod(0000);
+
+    my $err = error_of( sub { $backend->get_record( 'kontakt', '0002' ) } );
+    is( $err->{code}, 'unreadable_record', 'get_record throws unreadable_record' );
+    like( $err->{message}, qr/cannot be read/, 'the message says it cannot be read' );
+    unlike( $err->{message}, qr/UTF-8/, 'the message does not blame UTF-8' );
+    unlike( $err->{message}, qr{/}, 'the message holds no path' );
+
+    my $found = eval { $backend->find_records( kontakt(), undef ) };
+    diag($@) unless $found;
+    $found //= {};
+    is_deeply( [ map { $_->{id} } @{ $found->{records} // [] } ], [ qw( 0001 ) ], 'the readable record comes' );
+    my @warnings = @{ $found->{warnings} // [] };
+    is( scalar @warnings, 1, 'one warning' ) or diag( dumped( \@warnings ) );
+    is( $warnings[0]{id}, '0002', 'the warning names 0002' );
+    my $reason = $warnings[0]{reason} // '';
+    like( $reason, qr/cannot be read/, 'the reason says it cannot be read' );
+    unlike( $reason, qr/UTF-8/, 'the reason does not blame UTF-8' );
+    unlike( $reason, qr{/}, 'the reason holds no path' );
+
+    $file->chmod(0644);
+  };
+
+  subtest 'a _type.yaml without read permission' => sub {
+    my ( $backend, $dir, $parent ) = fresh();
+    my $file = $dir->child( 'kontakt', '_type.yaml' );
+    $file->chmod(0000);
+
+    my $err = error_of( sub { $backend->load_type('kontakt') } );
+    is( $err->{code}, 'unreadable_type', 'load_type throws unreadable_type' );
+    like( $err->{message}, qr/kontakt/, 'the message names kontakt' );
+    like( $err->{message}, qr/cannot be read/, 'the message says it cannot be read' );
+    unlike( $err->{message}, qr/UTF-8/, 'the message does not blame UTF-8' );
+    unlike( $err->{message}, qr{/}, 'the message holds no path' );
+
+    $file->chmod(0644);
+  };
+}
 
 subtest 'foreign things in the data directory are passed over' => sub {
   my ( $backend, $dir, $parent ) = fresh();

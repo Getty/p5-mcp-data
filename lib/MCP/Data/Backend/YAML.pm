@@ -54,7 +54,8 @@ In a type directory, a file is a record when it is named C<< <id>.yaml >> and C<
 is a valid record id. A file named C<< <name>.yaml >> whose C<< <name> >> is no valid
 record id (C<Ada.yaml>) is no record either, but C<find_records> names it in its
 warnings, see L</Editing files by hand>. Everything else in there (notes, backups, files
-that do not end in C<.yaml>, subdirectories) is passed over without a warning. The
+that do not end in C<.yaml>, hidden files whose name starts with C<.> such as the
+C<._0001.yaml> macOS leaves behind, subdirectories) is passed over without a warning. The
 names C<_type.yaml> and C<_index.yaml> are reserved; no record id can take them, since
 ids never start with C<_>.
 
@@ -257,13 +258,15 @@ sub _record_file {
 
 # The *.yaml files of a type directory, as ( \@ids, \@misnamed ), each sorted as
 # text: @ids are record ids, @misnamed the names before .yaml that are no valid
-# id. _type.yaml, _index.yaml, other files (notes, backups, temporary files) and
+# id, a newline included. _type.yaml, _index.yaml, hidden files (a leading ".",
+# macOS ._0001.yaml too), other files (notes, backups, temporary files) and
 # directories are passed over.
 sub _scan_records {
   my ( $self, $dir ) = @_;
   my ( @ids, @misnamed );
   for my $file ( grep { -f $_ } $dir->children ) {
-    my ( $id ) = $file->basename =~ /\A(.+)\.yaml\z/ or next;
+    next if $file->basename =~ /\A\./;
+    my ( $id ) = $file->basename =~ /\A(.+)\.yaml\z/s or next;
     next if $id eq '_type' || $id eq '_index';
     push @{ $self->type_class->valid_id($id) ? \@ids : \@misnamed }, $id;
   }
@@ -281,7 +284,9 @@ sub _record_ids {
 # ( $doc ) or ( undef, $reason ); the reason names no path.
 sub _read_yaml {
   my ( $self, $file ) = @_;
-  my $text = eval { decode( 'UTF-8', $file->slurp_raw, Encode::FB_CROAK ) };
+  my $raw = eval { $file->slurp_raw };
+  return ( undef, 'cannot be read' ) unless defined $raw;
+  my $text = eval { decode( 'UTF-8', $raw, Encode::FB_CROAK ) };
   return ( undef, 'is not valid UTF-8' ) unless defined $text;
   my @docs = eval { $self->_yaml->load_string($text) };
   return ( undef, 'is not valid YAML: '.$self->_yaml_reason($@) ) if $@;
