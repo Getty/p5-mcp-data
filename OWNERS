@@ -16,3 +16,5 @@ CLAUDE.md	main
 .gitignore	main
 .worktreeinclude	main
 .claude/	main
+docs/superpowers/	main
+lib/MCP/Data/Test/	mcp-data-test-writer

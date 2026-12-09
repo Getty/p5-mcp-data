@@ -5,3 +5,7 @@
 # karr materialized task view -- never commit
 /tasks/
 /config.yml
+
+# Dist::Zilla build output
+/.build/
+/MCP-Data-*
