@@ -1,0 +1,29 @@
+---
+claimed_at: 2026-12-09T23:44:37Z
+claimed_by: p5-mcp-data
+class: standard
+completed: 2026-12-09T23:44:36Z
+created: 2026-12-09T22:18:45Z
+id: 22
+priority: low
+started: 2026-12-09T23:33:25Z
+status: done
+tags:
+- tests
+title: 'Vertragstest: unknown_type bei den Vektor-Methoden'
+updated: 2026-12-09T23:44:37Z
+---
+
+Aus k14: das YAML-Backend wirft unknown_type fuer unbekannte Typen bei put_vector/get_vectors/delete_vector, MCP::Data::Test::Backend prueft es nicht. Klaeren, ob es Teil des Vertrags ist.
+
+Dazu aus k19: kein Vertragstest, dass load_type bei einer kaputten Definition unreadable_type wirft; type_list/type_delete verlassen sich darauf.
+
+Festlegungen Hauptsession: unknown_type bei put_vector/get_vectors/delete_vector gehoert zum Vertrag der Vectors-Rolle; unreadable_type bei load_type: optionaler Haken in backend_ok (z. B. break_type => sub { ... }), das YAML-Vertragstest nutzt ihn.
+
+Testschritt fertig: unknown_type an allen fuenf Vectors-Methoden; optionaler break_type-Haken mit Teiltest 'unreadable' (ohne Haken uebersprungen mit Grund); YAML-Vertragstest nutzt ihn. Fuenf Mutanten scheitern, echtes Backend gruen. Naechster Schritt: doc-writer, Role/Backend/Vectors.pm POD (Zeile 51: unknown_type gehoert jetzt zum Vertrag).
+
+Doc-Schritt fertig: Vectors.pm (unknown_type als Rollenpflicht), Role/Backend.pm (break_type-Hinweis). Review.
+
+Review: bestanden (isoliert dzil test 504, alle 7 Mutanten scheitern).
+
+2026-12-09 23:44 Committed as 8d296f7 (Changes folded into the contract-test entry); dzil test on a clean clone of HEAD: 509 tests, PASS.
