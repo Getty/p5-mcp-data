@@ -15,18 +15,98 @@ use namespace::clean;
 
 our $VERSION = '0.001';
 
+=synopsis
+
+  use MCP::Data;
+  use MCP::Data::Backend::YAML;
+  use MCP::Data::Embedder;
+
+  my $data = MCP::Data->new(
+    backend  => MCP::Data::Backend::YAML->new( dir => '/home/me/mcp-data' ),
+    embedder => MCP::Data::Embedder->from_options(      # optional
+      engine => 'OpenAI',
+      model  => 'text-embedding-3-small',
+    ),
+  );
+
+  # serve MCP over stdin and stdout; stdout carries only protocol messages
+  my $server = $data->server;
+  $server->log->handle( \*STDERR );
+  $server->to_stdio;
+
+  # or call a tool directly, without the protocol
+  my $res = $data->call_tool( record_get => { type => 'contact', id => '0001' } );
+  # { ok => 1, result => { record => { type => 'contact', id => '0001', data => {...} } } }
+  # { ok => 0, error  => { code => 'unknown_record', message => '...', details => [] } }
+
+Most people do not write this code: L<mcp-data> does it, and an MCP client starts that
+program:
+
+  mcp-data --dir /home/me/mcp-data
+
+=description
+
+An MCP server through which an AI defines simple data types, stores records of them and
+queries them: a small database for an AI client. The tools are fixed (see L</TOOLS>);
+what the AI defines are the types, not new tools.
+
+The data sits behind a backend, any object that does L<MCP::Data::Role::Backend>.
+L<MCP::Data::Backend::YAML>, which ships with this distribution, keeps one directory per
+type and one YAML file per record. Every request is checked before it reaches the
+backend: tool arguments, type names and record ids, record data against its type
+(L<MCP::Data::Type>), filters against the type (L<MCP::Data::Filter>).
+
+With an L</embedder>, and a backend that also does
+L<MCP::Data::Role::Backend::Vectors>, the server adds the tool C<record_search>, a
+similarity search run by L<MCP::Data::Search>. Without either, the tool does not exist.
+
+The protocol itself is the work of L<MCP::Server> from the L<MCP> distribution; this
+class registers the tools with it and turns every outcome into a tool result. A wrong
+request comes back as a result with C<isError>, not as a protocol error, so the AI sees
+what was wrong and can correct it; see L</ERRORS>.
+
+=cut
+
 has backend => (
   is       => 'ro',
   required => 1,
 );
 
+=attr backend
+
+Required. The object that holds the data; it must do L<MCP::Data::Role::Backend>, for
+example L<MCP::Data::Backend::YAML>. Its domain errors are L<MCP::Data::Error> objects,
+which reach the AI as they are.
+
+=cut
+
 has embedder => (
   is => 'ro',
 );
 
+=attr embedder
+
+Optional. An object with C<embed($text)> and C<model>, such as
+L<MCP::Data::Embedder>. Together with a L</backend> that does L</vectors_role> it
+switches on C<record_search> and the upkeep of the vector index; with a backend
+without that role it is ignored.
+
+=cut
+
 has server => (
   is => 'lazy',
 );
+
+=attr server
+
+The L<MCP::Server> (see L</server_class>) with every tool registered, built on first
+use, named C<mcp-data> and carrying the version of this module. Run it with
+C<to_stdio> as in the L</SYNOPSIS>.
+
+Which tools it offers is settled when it is built: C<record_search> is in the list only
+when search is active at that time.
+
+=cut
 
 # The tool table: a list of specs, see tool_specs.
 has _tools => (
@@ -40,12 +120,59 @@ has _search => (
 );
 
 sub error_class  { 'MCP::Data::Error' }
+
+=method error_class
+
+Returns C<MCP::Data::Error>. An exception of this class (or a subclass) from any part of
+a tool call is a domain error and goes to the AI as one; anything else is C<internal>.
+
+=cut
+
 sub type_class   { 'MCP::Data::Type' }
+
+=method type_class
+
+Returns C<MCP::Data::Type>, the class that checks names, ids, type definitions and
+records.
+
+=cut
+
 sub filter_class { 'MCP::Data::Filter' }
+
+=method filter_class
+
+Returns C<MCP::Data::Filter>, the class that checks C<filter>, C<sort>, C<limit> and
+C<offset>.
+
+=cut
+
 sub search_class { 'MCP::Data::Search' }
+
+=method search_class
+
+Returns C<MCP::Data::Search>, the class built with L</backend> and L</embedder> when
+search is active.
+
+=cut
+
 sub server_class { 'MCP::Server' }
 
+=method server_class
+
+Returns C<MCP::Server>, the class L</server> is built from.
+
+=cut
+
 sub vectors_role { 'MCP::Data::Role::Backend::Vectors' }
+
+=method vectors_role
+
+Returns C<MCP::Data::Role::Backend::Vectors>, the role the L</backend> must do for
+C<record_search>.
+
+A subclass can override any of these six to use classes of its own.
+
+=cut
 
 # The maximum number of records type_define names when it refuses a definition.
 use constant MAX_INCOMPATIBLE => 20;
@@ -78,6 +205,18 @@ sub tool_specs {
     $self->_search ? $self->_search_tool_specs : (),
   );
 }
+
+=method tool_specs
+
+  my @specs = $data->tool_specs;
+
+Returns the tools this server offers, the four type tools, the five record tools and,
+when search is active, C<record_search>, one hash each: C<name>, C<description> (the text the AI reads), C<annotations>, C<parameters>
+(a list of C<< { name, kind, required, description } >>) and C<method>, the method that
+runs the tool. The table is read once, on first use; a subclass extends it by overriding
+this method.
+
+=cut
 
 sub _build__tools {
   my ( $self ) = @_;
@@ -358,6 +497,18 @@ sub call_tool {
   return { ok => 1, result => $result } if $ok;
   return { ok => 0, error => $self->_error_hash( $name, $@ ) };
 }
+
+=method call_tool
+
+  my $res = $data->call_tool( record_query => { type => 'contact', limit => 10 } );
+
+Runs one tool by name with a hash of arguments, as the L</server> does for each
+C<tools/call>, and never dies. Returns C<< { ok => 1, result => {...} } >> with the
+result described under L</TOOLS>, or C<< { ok => 0, error => { code, message, details } } >>
+as described under L</ERRORS>. A name that is no tool of L</tool_specs> gives the code
+C<unknown_tool>.
+
+=cut
 
 sub _error_hash {
   my ( $self, $name, $err ) = @_;
@@ -696,5 +847,353 @@ sub _search_limit {
   };
   return;
 }
+
+=head1 TOOLS
+
+=head2 Arguments
+
+The arguments of a tool are an object. An argument set to C<null> counts as not given.
+An argument the tool does not have, a missing required one, and one of the wrong form
+(text, object or list, as given below) are refused together, with code
+C<invalid_argument> and one detail per argument. Text means a JSON string: C<5> is no
+text, C<"5"> is.
+
+The C<inputSchema> of each tool names its parameters with a description and nothing
+else, no types and no list of required ones. That is on purpose: L<MCP::Server> answers
+input that fails the schema with a bare protocol error, whereas the checks here name the
+argument and come back as a result the AI can act on.
+
+Type names match C<^[a-z][a-z0-9_]{0,63}$>, record ids C<^[a-z0-9][a-z0-9_-]{0,63}$>;
+anything else is C<invalid_name> and never reaches the backend.
+
+=head2 Results
+
+A successful call returns a JSON object, sent both as C<structuredContent> and as the
+same JSON in a text block. No C<outputSchema> is declared. A record always has the form
+
+  { "type": "contact", "id": "0001", "data": { "name": "Ada Lovelace", ... } }
+
+where C<data> holds the fields the record has, each normalized to its field type (see
+L<MCP::Data::Type/How strictly values are checked>).
+
+=head2 Annotations
+
+Every tool sets all four hints, since the defaults of the MCP specification (destructive
+and open world) fit none of them. Clients take them as hints only.
+
+  tool            readOnly  destructive  idempotent  openWorld
+  type_define     false     false        true        false
+  type_list       true      false        true        false
+  type_get        true      false        true        false
+  type_delete     false     true         false       false
+  record_create   false     false        false       false
+  record_get      true      false        true        false
+  record_update   false     false        true        false
+  record_delete   false     true         false       false
+  record_query    true      false        true        false
+  record_search   true      false        true        true
+
+C<record_search> is open world because it calls the embedding service.
+
+=head2 type_define
+
+  { "name": "contact",
+    "description": "People we deal with",
+    "fields": {
+      "name":    { "type": "string", "required": true },
+      "company": { "type": "ref", "ref_type": "company" },
+      "tags":    { "type": "list", "items": "string" } },
+    "embed": [ "name", "tags" ] }
+
+Arguments: C<name> (text, required), C<fields> (object, required), C<description>
+(text), C<embed> (list of field names). The rules for fields and field types are in
+L<MCP::Data::Type>; a wrong definition is C<invalid_type> with one detail per problem.
+A C<ref_type> need not exist yet, so two types can refer to each other.
+
+Creates the type, or replaces the definition of an existing one. A replacement is
+refused with C<type_incompatible> when a stored record would not fit the new
+definition, a record file that cannot be read included: the message gives their number,
+C<details> list up to 20 of them as C<< { id, reason } >>. Nothing is converted. A ref
+field is checked only for its form here, not for whether its target exists.
+
+Result: C<< { "type": <definition> } >>, the definition as stored.
+
+=head2 type_list
+
+No arguments. Result: C<< { "types": [ { "name", "description", "records" }, ... ] } >>,
+one entry per type in the order the backend names them (sorted by name in
+L<MCP::Data::Backend::YAML>); C<description> is C<null> for a type without one,
+C<records> is the number of records.
+
+=head2 type_get
+
+Argument: C<name> (text, required). Result: C<< { "type": <definition> } >>;
+C<unknown_type> for a type that does not exist.
+
+=head2 type_delete
+
+Argument: C<name> (text, required). Deletes a type, but only one without records
+(C<type_not_empty> otherwise) that no other type refers to with C<ref_type>
+(C<type_referenced> otherwise, with a detail C<< { field => "other_type.field", reason } >>
+for each such field of the first referring type found).
+
+Result: C<< { "deleted": "<name>" } >>.
+
+=head2 record_create
+
+  { "type": "contact", "data": { "name": "Ada Lovelace", "company": "analytical" } }
+
+Arguments: C<type> (text, required), C<data> (object, required), C<id> (text). Without
+C<id> the backend picks the next free number (C<0001>, C<0002>, ...; see
+L<MCP::Data::Role::Backend/create_record>); an C<id> that is taken is C<record_exists>.
+
+C<data> is checked as a whole against the type: unknown fields, missing required fields
+and wrong values are C<invalid_data>, one detail per field. Every ref field that is set
+must name an existing record of its C<ref_type>, see L</REFERENCES>.
+
+Result: C<< { "record": {...} } >> with the stored, normalized data, plus C<warnings>
+when the vector index could not be updated (L</SIMILARITY SEARCH>).
+
+=head2 record_get
+
+Arguments: C<type> (text, required), C<id> (text, required). Result:
+C<< { "record": {...} } >>.
+
+C<unknown_record> when there is no such record. A record file that cannot be read, or
+that no longer fits its type (a file edited by hand, a type changed outside the server),
+is C<unreadable_record>, with the details of the check. Refs are not checked: their
+targets may be gone.
+
+=head2 record_update
+
+  { "type": "contact", "id": "0001", "data": { "born": "1815-12-10", "tags": null } }
+
+Arguments: C<type> (text, required), C<id> (text, required), C<data> (object,
+required), a partial change: a named field gets the new value, a field set to C<null> is
+removed, fields not named stay. The merged record is checked as a whole, so removing a
+required field or naming an unknown one is C<invalid_data>. Only the ref fields the
+change names are checked for their target (L</REFERENCES>).
+
+C<unknown_record> when there is no such record, C<unreadable_record> when its file cannot
+be read.
+
+Result: C<< { "record": {...} } >> with the whole record after the change, plus
+C<warnings> as for L</record_create>.
+
+=head2 record_delete
+
+Arguments: C<type> (text, required), C<id> (text, required). C<unknown_record> when there
+is no such record.
+
+Refs of other records that point to the deleted record are neither checked nor changed:
+they stay and point to nothing.
+
+Result: C<< { "deleted": { "type": "<type>", "id": "<id>" } } >>, plus C<warnings> when
+the index entry could not be removed.
+
+=head2 record_query
+
+  { "type": "contact",
+    "filter": { "tags": { "contains": "london" }, "born": { "lt": "1900-01-01" } },
+    "sort": [ { "field": "name", "dir": "asc" } ],
+    "limit": 20, "offset": 0 }
+
+Arguments: C<type> (text, required), C<filter>, C<sort>, C<limit> (1 to 500, default
+50), C<offset> (default 0). All conditions must match; the operators, the pseudo field
+C<id>, sorting and paging are described in L<MCP::Data::Filter>. Anything wrong in
+these four is C<invalid_filter>, one detail per problem.
+
+Result:
+
+  { "records":  [ {...}, ... ],
+    "total":    1,
+    "warnings": [ { "id": "0007", "reason": "..." } ] }
+
+C<total> counts the matches before C<limit> and C<offset>. C<warnings> lists the record
+files that were skipped because they cannot be read or do not fit the type; it is always
+present, often empty.
+
+=head2 record_search
+
+  { "type": "contact", "text": "mathematician from London", "limit": 5,
+    "filter": { "tags": { "contains": "math" } } }
+
+Only offered when search is active, see L</SIMILARITY SEARCH>.
+
+Arguments: C<type> (text, required), C<text> (text, required), C<limit> (a whole number
+from 1 to 100, as number or text, default 10; a value outside is refused, not capped),
+C<filter> (as in L</record_query>; there is no C<sort> or C<offset>). A wrong C<limit>
+and a wrong C<filter> are reported together, both as C<invalid_filter>.
+
+Result:
+
+  { "records":  [ { "type": "contact", "id": "0001", "data": {...}, "score": 0.83 }, ... ],
+    "warnings": [ { "id": "0002", "reason": "embedding failed: ..." } ] }
+
+The most similar records first, by cosine similarity; a higher C<score> is more similar.
+A record whose text could not be embedded keeps its old index entry, if it has one, and
+is found only with it; it is named in C<warnings>, as are record files that cannot be read or do not fit the type.
+
+C<not_searchable> when the type names no C<embed> fields, C<embedding_failed> when the
+search text cannot be embedded.
+
+=head1 REFERENCES
+
+A field of type C<ref> holds the id of a record of its C<ref_type>. When a record is
+written, its targets must exist, the type and the record:
+
+=over 4
+
+=item *
+
+C<record_create> checks every ref field that is set.
+
+=item *
+
+C<record_update> checks only the ref fields its C<data> names with a value. A record
+whose target was deleted can thus still be changed in its other fields.
+
+=back
+
+A target that is missing is C<dangling_ref>, with one detail C<< { field, reason } >> per
+field; the reason says whether the type or the record is missing. A target record whose
+file exists but cannot be read counts as existing.
+
+Nothing else checks targets: C<record_get>, C<record_query>, C<record_search> and the
+check of stored records by C<type_define> look only at the form of the id. C<record_delete>
+leaves refs to the deleted record dangling. C<type_delete> refuses a type that another
+type refers to.
+
+=head1 SIMILARITY SEARCH
+
+Search is active when L</embedder> is set and the L</backend> does
+L<MCP::Data::Role::Backend::Vectors>. Then, and only then, the server offers
+C<record_search> and keeps a vector index per type; L<MCP::Data::Search> says what is
+embedded and how the index is kept current. Only types with C<embed> fields have an
+index.
+
+After C<record_create> and C<record_update> the record's index entry is updated, after
+C<record_delete> it is removed. The record is written (or deleted) first. If the index
+cannot follow, because the embedding service fails or the index cannot be written, the
+tool still succeeds and its result carries
+
+  "warnings": [ { "id": "0001", "reason": "embedding failed: ..." } ]
+
+with a reason that starts with C<embedding failed:> or C<index not updated:>. Without a
+failure, and whenever search is not active, these three results have no C<warnings>.
+The next C<record_search> on the type catches the entry up.
+
+=head1 ERRORS
+
+A tool that fails returns a result with C<isError: true> and one text block: the code
+and the message, then one line per detail, naming the field (or the record id) and the
+reason:
+
+  invalid_data: born: expected date, got "2023-02-30"
+  - born: expected date, got "2023-02-30"
+
+There is no C<structuredContent> in an error result. L</call_tool> returns the same as a
+hash:
+
+  { ok => 0, error => { code => 'invalid_data', message => '...',
+                        details => [ { field => 'born', reason => '...' } ] } }
+
+C<details> is a list, empty when there are none, of C<< { field, reason } >> or
+C<< { id, reason } >> (the second for records, from C<type_incompatible>).
+
+The codes, with the tools that return them:
+
+=over 4
+
+=item C<invalid_argument>
+
+Every tool: the arguments are no object, or an argument is unknown, missing or of the
+wrong form (L</Arguments>).
+
+=item C<invalid_name>
+
+A type name or record id does not match its pattern; the detail names the argument.
+
+=item C<unknown_type>, C<unknown_record>
+
+The named type or record does not exist.
+
+=item C<invalid_type>
+
+C<type_define>: the definition is wrong.
+
+=item C<type_incompatible>
+
+C<type_define>: stored records do not fit the new definition.
+
+=item C<type_not_empty>, C<type_referenced>
+
+C<type_delete>: the type still has records, or another type refers to it.
+
+=item C<invalid_data>
+
+C<record_create>, C<record_update>: the record does not fit its type.
+
+=item C<dangling_ref>
+
+C<record_create>, C<record_update>: a ref target does not exist (L</REFERENCES>).
+
+=item C<record_exists>
+
+C<record_create>: the id is taken.
+
+=item C<unreadable_record>
+
+C<record_get>, C<record_update>: the record file cannot be read or does not fit the type.
+
+=item C<invalid_filter>
+
+C<record_query>: C<filter>, C<sort>, C<limit> or C<offset> is wrong. C<record_search>:
+C<filter> or C<limit> is wrong.
+
+=item C<not_searchable>, C<embedding_failed>
+
+C<record_search>: the type has no C<embed> fields, or the search text cannot be embedded.
+
+=item C<unknown_tool>
+
+Only from L</call_tool>, for a name that is no tool.
+
+=item C<internal>
+
+Anything that is not an L<MCP::Data::Error>, such as a full disk or a bug. The AI gets
+only C<internal error, the server log has the details>; the full text goes to stderr as
+C<mcp-data: tool NAME failed: ...>, since it may name file system paths. A backend can
+also throw C<internal> itself, as L<MCP::Data::Backend::YAML> does for a stored type
+definition that is no longer valid; that message reaches the AI.
+
+=back
+
+L<MCP::Data::Error> lists the codes by the module that throws them.
+
+=seealso
+
+=over 4
+
+=item * L<mcp-data> - the program that runs this server over stdio
+
+=item * L<MCP::Data::Type> - field types and how strictly values are checked
+
+=item * L<MCP::Data::Filter> - filter operators, sort, C<limit> and C<offset>
+
+=item * L<MCP::Data::Backend::YAML> - the shipped backend and editing its files by hand
+
+=item * L<MCP::Data::Role::Backend>, L<MCP::Data::Role::Backend::Vectors>,
+L<MCP::Data::Test::Backend> - writing and testing a backend of your own
+
+=item * L<MCP::Data::Search>, L<MCP::Data::Embedder> - similarity search
+
+=item * L<MCP::Data::Error> - the error class
+
+=item * L<MCP::Server> - the protocol layer underneath
+
+=back
+
+=cut
 
 1;

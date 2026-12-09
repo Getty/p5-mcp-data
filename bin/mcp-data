@@ -15,6 +15,31 @@ our $VERSION = '0.001';
 # message of this program goes to stderr, only --help and --version print to
 # stdout, and they never start a session.
 
+=synopsis
+
+  mcp-data --dir ./data
+
+  mcp-data --dir ./data --embedding-engine OpenAI --embedding-model text-embedding-3-small
+
+  mcp-data --dir ./data --embedding-engine Ollama \
+    --embedding-url http://localhost:11434 --embedding-model nomic-embed-text
+
+=description
+
+Runs the L<MCP::Data> server over stdio, with L<MCP::Data::Backend::YAML> on the
+directory given by C<--dir>. An MCP client starts it as a subprocess and talks JSON-RPC
+to it on stdin and stdout, one message per line. The program ends when stdin closes.
+
+stdout belongs to the protocol. Everything else, errors, the log of the server and the
+full text of unexpected errors, goes to stderr; only C<--help> and C<--version> print to
+stdout, and they start no server.
+
+With C<--embedding-engine> the server also offers the tool C<record_search>, a similarity
+search over the records of types that name fields to embed. Without it, L<Langertha> is
+not loaded and C<record_search> does not exist.
+
+=cut
+
 my $USAGE = <<'USAGE';
 Usage: mcp-data --dir DIR [options]
 
@@ -43,6 +68,40 @@ GetOptions(
   'help',
   'version',
 ) or usage_error();
+
+=head1 OPTIONS
+
+=opt --dir DIR
+
+Required. The data directory: one subdirectory per type, one YAML file per record (see
+L<MCP::Data::Backend::YAML>). It is created, with its parents, if it does not exist.
+
+=opt --embedding-engine NAME
+
+The L<Langertha> engine for C<record_search>, such as C<OpenAI> or C<Ollama>; the program
+loads C<< Langertha::Engine::<NAME> >>. The engine must be installed and able to embed;
+otherwise the program stops with a message. L<Langertha> is only a recommended
+dependency of this distribution, so install it for this option.
+
+=opt --embedding-model MODEL
+
+The embedding model, passed to the engine as C<embedding_model>. Without it the engine
+uses its own default embedding model. Needs C<--embedding-engine>.
+
+=opt --embedding-url URL
+
+The endpoint of the engine, for example a local Ollama. Without it the engine uses its
+own default. Needs C<--embedding-engine>.
+
+=opt --help
+
+Prints a short usage text to stdout and exits.
+
+=opt --version
+
+Prints C<mcp-data> and the version of L<MCP::Data> to stdout and exits.
+
+=cut
 
 if ( $opt{help} ) {
   print $USAGE;
@@ -87,3 +146,55 @@ $server->log->handle( \*STDERR );
 $server->to_stdio;
 
 exit 0;
+
+=head1 ENVIRONMENT
+
+API keys never go on the command line, where other users of the machine could see them
+in the process list. Each L<Langertha> engine reads its key from its own environment
+variable; set it in the environment the client starts C<mcp-data> with. The names below
+are those of L<Langertha> 0.505; for other engines see the engine's documentation.
+
+=env LANGERTHA_OPENAI_API_KEY
+
+The API key for C<--embedding-engine OpenAI>.
+
+=env LANGERTHA_OLLAMA_API_KEY
+
+Optional, for C<--embedding-engine Ollama>: a local Ollama needs no key.
+
+The program does not check the key at start. A missing or wrong key shows up on the
+first embedding: C<record_create> and C<record_update> store the record and return a
+warning, C<record_search> returns an C<embedding_failed> error.
+
+=head1 CLIENT CONFIGURATION
+
+A client that starts stdio servers needs the command, its arguments and, for an engine
+with a key, the environment. Many clients take a JSON entry of this form; where the file
+lives and what it is called depends on the client:
+
+  {
+    "mcpServers": {
+      "data": {
+        "command": "mcp-data",
+        "args": [
+          "--dir", "/home/me/mcp-data",
+          "--embedding-engine", "OpenAI",
+          "--embedding-model", "text-embedding-3-small"
+        ],
+        "env": {
+          "LANGERTHA_OPENAI_API_KEY": "sk-..."
+        }
+      }
+    }
+  }
+
+Give C<--dir> as an absolute path: the directory the client starts the program in is
+not always known.
+
+=head1 EXIT STATUS
+
+0 when stdin closes, and after C<--help> or C<--version>. 1 when the data directory
+cannot be used. 2 for a wrong command line, including an embedding engine that cannot be
+set up; the message and the usage go to stderr.
+
+=cut

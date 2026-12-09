@@ -19,26 +19,149 @@ my %ITEM_TYPE  = map { $_ => 1 } qw( string integer number boolean date );
 my %FIELD_KEY  = map { $_ => 1 } qw( type required description items ref_type );
 my %DEF_KEY    = map { $_ => 1 } qw( name description fields embed );
 
+=synopsis
+
+  use JSON::PP ();
+  use MCP::Data::Type;
+
+  my $type = MCP::Data::Type->from_definition({
+    name        => 'kontakt',
+    description => 'People we deal with',
+    fields      => {
+      name  => { type => 'string', required => JSON::PP::true },
+      born  => { type => 'date' },
+      firma => { type => 'ref',  ref_type => 'firma' },
+      tags  => { type => 'list', items => 'string' },
+    },
+    embed => [ 'name', 'tags' ],
+  });
+
+  my $data = $type->check_record({ name => 'Ada Lovelace', born => '1815-12-10' });
+
+=description
+
+A data type of L<MCP::Data>: a name, an optional description, its fields and the list of
+fields that are embedded for similarity search. The class checks a definition before it
+becomes a type, and checks every record against the type before it is stored. It works
+on plain Perl data and knows nothing of files or of the protocol.
+
+Every check that fails throws an L<MCP::Data::Error> whose C<details> name each field
+and the reason, so the AI that sent the data can correct it.
+
+=head2 Names and ids
+
+Type names and field names match C<^[a-z][a-z0-9_]{0,63}$>. The field name C<id> is
+reserved: in a filter it means the record id. Record ids match
+C<^[a-z0-9][a-z0-9_-]{0,63}$>. Neither can hold a path separator, C<..>, or start with
+C<_>, so no name or id can point outside a type's directory or at the reserved files
+C<_type.yaml> and C<_index.yaml> of L<MCP::Data::Backend::YAML>.
+
+=head2 Field types
+
+  Type      Value                        Note
+  -------   --------------------------   -----------------------------------------
+  string    text
+  integer   whole number
+  number    number
+  boolean   true or false
+  date      YYYY-MM-DD                   stored as text, checked as a date
+  list      list                         items names the element type: string,
+                                         integer, number, boolean or date
+  ref       id of a record               ref_type names the target type
+
+A field definition has C<type> (required), C<required> (true or false, default false),
+C<description> (text, optional), C<items> (for C<list> only, and required there) and
+C<ref_type> (for C<ref> only, and required there). Any other key is an error. C<ref_type>
+must be a valid type name, but the type need not exist yet, so two types can refer to
+each other.
+
+=head2 How strictly values are checked
+
+A value is checked by what it is, not by how JSON or YAML wrote it, and stored normalized
+to the field type. The same rules apply to data from a client and to files a human
+edited.
+
+  Type      Accepted                                      Stored as
+  -------   -------------------------------------------   ----------
+  string    any single value, also a number or boolean;   text
+            no list, no object                            (true -> "true")
+  integer   a value whose text form matches ^-?[0-9]+$    number
+            and fits a native integer
+  number    a decimal number such as 5, -1.5, .5 or 1e3;   number
+            no NaN, no Inf
+  boolean   a JSON or YAML boolean, 1, 0, "true",         boolean
+            "false"
+  date      YYYY-MM-DD and a real calendar date           text
+            (2023-02-30 is rejected)
+  list      a list; each element by the items rule        list
+  ref       a valid record id                             text
+
+C<integer> checks the value as Perl holds it: the text C<"5.0"> is rejected, but a JSON
+number C<5.0> arrives as the number 5 and is accepted. A C<ref> is checked for its form
+only; whether the target record exists is checked by L<MCP::Data> when a record is
+written.
+
+A consequence for hand-edited files: YAML reads C<plz: 01234> as the number 1234, and a
+C<string> field then holds C<"1234">. Write C<plz: '01234'> to keep the leading zero.
+
+=cut
+
 has name => (
   is       => 'ro',
   required => 1,
 );
 
+=attr name
+
+Required. The type name.
+
+=cut
+
 has description => (
   is => 'ro',
 );
+
+=attr description
+
+Optional text that says what the type holds.
+
+=cut
 
 has fields => (
   is       => 'ro',
   required => 1,
 );
 
+=attr fields
+
+Required. A hash of field name to field definition:
+
+  { name => { type => 'string', required => JSON::PP::true }, tags => { type => 'list', items => 'string', required => JSON::PP::false } }
+
+L</from_definition> fills it with checked definitions in which C<required> is always a
+boolean. C<new> takes it as it is, unchecked.
+
+=cut
+
 has embed => (
   is      => 'ro',
   default => sub { [] },
 );
 
+=attr embed
+
+The list of field names whose values are embedded for similarity search, in this order.
+Defaults to an empty list: the type is then not searchable.
+
+=cut
+
 sub error_class { 'MCP::Data::Error' }
+
+=method error_class
+
+Returns C<MCP::Data::Error>, the class every check throws. A subclass can return its own.
+
+=cut
 
 sub _throw {
   my ( $self, $code, $details, $message ) = @_;
@@ -57,10 +180,28 @@ sub valid_name {
   return defined $str && !ref $str && $str =~ NAME_RE ? 1 : 0;
 }
 
+=method valid_name
+
+  MCP::Data::Type->valid_name('kontakt');    # 1
+
+Returns 1 if the value is a valid type or field name, C<^[a-z][a-z0-9_]{0,63}$>, else 0.
+Works as a class method; undef and references are not valid.
+
+=cut
+
 sub valid_id {
   my ( $self, $str ) = @_;
   return defined $str && !ref $str && $str =~ ID_RE ? 1 : 0;
 }
+
+=method valid_id
+
+  MCP::Data::Type->valid_id('0001');    # 1
+
+Returns 1 if the value is a valid record id, C<^[a-z0-9][a-z0-9_-]{0,63}$>, else 0. Works
+as a class method.
+
+=cut
 
 #### Definition
 
@@ -120,6 +261,23 @@ sub from_definition {
     defined $def->{description} ? ( description => $def->{description} ) : (),
   );
 }
+
+=method from_definition
+
+  my $type = MCP::Data::Type->from_definition({
+    name   => 'firma',
+    fields => { name => { type => 'string', required => JSON::PP::true } },
+  });
+
+Checks a type definition, a hash with C<name>, C<fields> and optionally C<description>
+and C<embed>, and returns a new type. The rules are in L</Field types>; besides them:
+C<fields> must define at least one field, C<embed> must be a list of field names of this
+type without repeats, and no other keys are allowed at either level.
+
+Throws C<invalid_name> when the type name is wrong, and C<invalid_type> listing every
+other problem it found in one go.
+
+=cut
 
 sub _check_field_definition {
   my ( $self, $name, $spec ) = @_;
@@ -195,11 +353,29 @@ sub to_definition {
   };
 }
 
+=method to_definition
+
+  my $def = $type->to_definition;
+
+Returns the type as a definition hash, the form L</from_definition> takes and
+L<MCP::Data::Backend::YAML> writes to C<_type.yaml>. C<required> appears only on
+required fields, C<description> and C<embed> only when set.
+
+=cut
+
 sub ref_fields {
   my ( $self ) = @_;
   my $fields = $self->fields;
   return { map { $_ => $fields->{$_}{ref_type} } grep { $fields->{$_}{type} eq 'ref' } keys %$fields };
 }
+
+=method ref_fields
+
+  my $refs = $type->ref_fields;    # { firma => 'firma' }
+
+Returns a hash of each C<ref> field to its C<ref_type>.
+
+=cut
 
 #### Records
 
@@ -232,6 +408,19 @@ sub check_record {
   return \%out;
 }
 
+=method check_record
+
+  my $data = $type->check_record({ name => 'Ada Lovelace', tags => ['math'] });
+
+Checks a whole record, a hash of field name to value, and returns a new hash with every
+value normalized (see L</How strictly values are checked>). A field that is missing or
+C<undef> counts as absent, which is an error only for a required field; it is left out
+of the result. Fields the type does not know are an error, never dropped silently.
+
+Throws C<invalid_data> with one detail per problem field.
+
+=cut
+
 sub merge_record {
   my ( $self, $old, $patch ) = @_;
   $self->_throw( invalid_data => [ { field => 'data', reason => 'patch must be an object' } ] )
@@ -246,6 +435,19 @@ sub merge_record {
   }
   return $self->check_record( \%merged );
 }
+
+=method merge_record
+
+  my $data = $type->merge_record( $old, { born => '1815-12-10', tags => undef } );
+
+Applies a partial change to a stored record and checks the result as a whole with
+L</check_record>. A field in the patch replaces the old value, a field set to C<undef>
+is removed (an error for a required field), fields the patch does not name stay. An
+unknown field in the patch is reported, even with C<undef>.
+
+Throws C<invalid_data> when the patch is no hash or the result does not fit the type.
+
+=cut
 
 sub _check_list {
   my ( $self, $items, $value ) = @_;
@@ -274,6 +476,22 @@ sub check_value {
   return $self->_check_list( $spec->{items}, $value ) if $type eq 'list';
   return $self->_check_value( $type, $value );
 }
+
+=method check_value
+
+  my ( $value, $reason ) = MCP::Data::Type->check_value( { type => 'date' }, '2023-02-30' );
+  # $reason: 'expected date, got "2023-02-30"'
+
+Checks one present value against a field spec, a hash with C<type> and, for C<list>,
+C<items>; other keys are ignored. Applies the same rules as L</check_record> to a single
+value, but C<undef> here is a wrong value, not an absent one.
+
+Returns C<( $normalized )> when the value is good and C<( undef, $reason )> when it is
+not; it never throws for bad data. It croaks when the spec has no known field type or a
+C<list> spec has no valid C<items>, since that is a mistake of the caller, not of the
+client. L<MCP::Data::Filter> uses it to check filter values. Works as a class method.
+
+=cut
 
 sub _check_value {
   my ( $self, $type, $value ) = @_;

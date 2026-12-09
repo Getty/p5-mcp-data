@@ -26,32 +26,177 @@ my %OPS = (
 my %KNOWN_OP = map { $_ => 1 } map { @$_ } values %OPS;
 my %NUMERIC  = map { $_ => 1 } qw( integer number );
 
+=synopsis
+
+  use MCP::Data::Filter;
+
+  my $filter = MCP::Data::Filter->build( $type, {
+    filter => {
+      firma => 'analytical',
+      born  => { lt => '1900-01-01' },
+      tags  => { contains => 'london' },
+    },
+    sort   => [ { field => 'name', dir => 'asc' } ],
+    limit  => 50,
+    offset => 0,
+  });
+
+  my ( $page, $total ) = $filter->apply( [ { id => '0001', data => { ... } }, ... ] );
+
+=description
+
+A query of L<MCP::Data>: conditions on the fields of one L<MCP::Data::Type>, a sort order
+and a page given by C<limit> and C<offset>. There is no query language; a filter is a
+plain data structure. L</build> checks it against the type, L</matches> and L</apply>
+run it on records.
+
+The YAML backend reads all records of a type and calls L</apply>. A backend on a
+database can instead translate the checked L</conditions>, L</sort>, L</limit> and
+L</offset> into its own query; it must then give the same results, including the rules
+for missing fields below.
+
+=head2 Conditions
+
+C<filter> is a hash of field name to condition. All conditions must hold (AND); there is
+no OR.
+
+  { firma => 'analytical' }                        # equality
+  { born  => { gte => '1800-01-01', lt => '1900-01-01' } }   # several operators on one field
+
+A value that is no hash means C<eq>. A hash names one or more operators, which must all
+hold. An empty hash is an error.
+
+  Field type          Operators
+  -----------------   ----------------------------------------
+  string              eq ne gt gte lt lte in contains exists
+  date                eq ne gt gte lt lte in exists
+  integer, number     eq ne gt gte lt lte in exists
+  boolean, ref        eq ne in exists
+  list                contains exists
+  id (the record id)  eq ne gt gte lt lte in
+
+=over 4
+
+=item *
+
+The value of an operator is checked and normalized by the rules of the field type
+(L<MCP::Data::Type/How strictly values are checked>), so C<"5"> on an C<integer> field
+compares as the number 5. For a C<list> field the value is one element, checked by its
+C<items> type. On C<id> the value is text.
+
+=item *
+
+C<in> takes a list of values and matches when the field equals one of them.
+
+=item *
+
+C<contains> on a C<string> field matches a part of the text, without regard to case. On a
+C<list> field it matches when an element equals the value.
+
+=item *
+
+C<exists> takes true or false.
+
+=item *
+
+C<integer> and C<number> compare as numbers, C<boolean> by truth; C<string>, C<date>,
+C<ref>, C<id> and list elements compare as text. A C<date> in C<YYYY-MM-DD> sorts
+correctly as text.
+
+=item *
+
+A record that lacks the field matches no condition on it except C<< exists => false >>.
+C<ne> does not match either, as with C<NULL> in SQL.
+
+=item *
+
+The pseudo field C<id> is the record id; it can be filtered and sorted, but has no
+C<contains> and no C<exists>.
+
+=back
+
+A filter on a field the type does not have, an unknown operator, an operator the field
+type does not allow, or a value of the wrong type is an error.
+
+=head2 Sort, limit and offset
+
+C<sort> is a list of C<< { field => ..., dir => 'asc' | 'desc' } >>; C<dir> defaults to
+C<asc>. Later entries decide ties of earlier ones. A C<list> field cannot be sorted on;
+C<id> can. Without C<sort> (or with an empty list) records come sorted by id.
+
+Records without the sort field come last, in either direction. Records that are equal on
+every sort field are ordered by id, ascending.
+
+C<limit> is a whole number from 1 to 500, default 50. C<offset> is a whole number from 0,
+default 0. Both may come as number or as text. L</apply> also returns the total number of
+matches before C<limit> and C<offset> cut the page.
+
+=cut
+
 has type => (
   is       => 'ro',
   required => 1,
 );
+
+=attr type
+
+Required. The L<MCP::Data::Type> the filter was checked against.
+
+=cut
 
 has conditions => (
   is      => 'ro',
   default => sub { [] },
 );
 
+=attr conditions
+
+The checked conditions, a list of C<< { field => ..., op => ..., value => ... } >> with
+normalized values. Default: an empty list, which matches every record.
+
+=cut
+
 has sort => (
   is      => 'ro',
   default => sub { [ { field => 'id', dir => 'asc' } ] },
 );
+
+=attr sort
+
+The checked sort order, a list of C<< { field => ..., dir => ... } >>. Default:
+C<< [ { field => 'id', dir => 'asc' } ] >>.
+
+=cut
 
 has limit => (
   is      => 'ro',
   default => LIMIT_DEFAULT,
 );
 
+=attr limit
+
+The most records on a page. Default 50.
+
+=cut
+
 has offset => (
   is      => 'ro',
   default => 0,
 );
 
+=attr offset
+
+How many matching records to skip before the page. Default 0.
+
+=cut
+
 sub error_class { 'MCP::Data::Error' }
+
+=method error_class
+
+Returns C<MCP::Data::Error>, the class L</build> throws.
+
+=cut
 
 sub _throw {
   my ( $self, $details ) = @_;
@@ -85,6 +230,18 @@ sub build {
     defined $offset ? ( offset => $offset ) : (),
   );
 }
+
+=method build
+
+  my $filter = MCP::Data::Filter->build( $type, { filter => {...}, sort => [...], limit => 10 } );
+
+Checks C<filter>, C<sort>, C<limit> and C<offset> against the type and returns a new
+filter; each of them is optional, and other keys are ignored. Without arguments the
+filter matches everything, sorted by id, 50 at a time.
+
+Throws C<invalid_filter> with one detail per problem found, all of them in one go.
+
+=cut
 
 sub _field_type {
   my ( $self, $type, $name ) = @_;
@@ -224,6 +381,15 @@ sub matches {
   return 1;
 }
 
+=method matches
+
+  if ( $filter->matches( '0001', $data ) ) { ... }
+
+Returns 1 if the record with this id and data (normalized as by
+L<MCP::Data::Type/check_record>) meets every condition, else 0. Ignores sort and page.
+
+=cut
+
 sub _match_condition {
   my ( $self, $c, $id, $data ) = @_;
   my $name  = $c->{field};
@@ -271,6 +437,16 @@ sub apply {
   my @page = $from <= $#sorted ? @sorted[ $from .. $to ] : ();
   return ( \@page, $total );
 }
+
+=method apply
+
+  my ( $page, $total ) = $filter->apply( [ { id => '0001', data => {...} }, ... ] );
+
+Takes a list of records as C<< { id => ..., data => ... } >>, keeps those that
+L</matches>, sorts them, and returns the page cut by L</offset> and L</limit> together
+with the number of matches before the cut. An offset past the end gives an empty page.
+
+=cut
 
 # Records without the sort field go last in both directions; ties by id ascending.
 sub _order {

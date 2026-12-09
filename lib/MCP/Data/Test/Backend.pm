@@ -455,10 +455,90 @@ The contract test for backends of L<MCP::Data>. It gets a code reference that bu
 fresh, empty backend and checks the whole interface of L<MCP::Data::Role::Backend>, and
 of L<MCP::Data::Role::Backend::Vectors> when the backend does that role.
 
+The module is installed with the distribution, so a backend in another distribution can
+run it from its own F<t/>. It uses L<Test::More>; the test file plans the tests, for
+example with C<done_testing>.
+
+=head2 Using it for your own backend
+
+The factory is called several times and must return a new, empty backend each time:
+no types, no records. For a backend that works on a directory, give each call its own
+temporary directory, and keep the directory objects alive until the test ends.
+This is how this distribution tests L<MCP::Data::Backend::YAML>:
+
+  use Test::More;
+  use Path::Tiny qw( tempdir );
+  use MCP::Data::Backend::YAML;
+  use MCP::Data::Test::Backend qw( backend_ok );
+
+  my @dirs;    # a tempdir is removed when its object goes away
+
+  backend_ok(
+    sub {
+      push @dirs, tempdir();
+      return MCP::Data::Backend::YAML->new( dir => $dirs[-1]->stringify );
+    },
+    'YAML',
+  );
+
+  done_testing;
+
+For a database backend, the factory would create an empty schema or database each time.
+
+=head2 What it checks
+
+Each part runs as a subtest of its own:
+
+=over 4
+
+=item types
+
+C<type_names>, C<load_type>, C<save_type> (create and replace) and C<delete_type>.
+
+=item records
+
+C<create_record> with and without an id, the next-id rule (C<0001>, after C<9999> comes
+C<10000>, all-digit ids longer than 18 digits do not count), C<record_exists>,
+C<get_record>, C<update_record>, C<delete_record>, C<unknown_record>, and that strings,
+numbers, booleans and lists come back with the same JSON types.
+
+=item characters
+
+Text that means something else in YAML or JSON comes back as the same text:
+C<yes>, C<null>, C<~>, C<1e3>, C<01234>, line breaks, leading and trailing spaces,
+non-ASCII characters and more.
+
+=item names
+
+The type and record methods throw C<invalid_name> for type names and ids such as
+C<../x>, C<a/b>, C<_type>, C<..>, upper case or over 64 characters, and C<unknown_type>
+for a type that does not exist (C<load_type> returns undef instead); no rejected call
+changes anything.
+
+=item find
+
+C<find_records> with an equality filter, C<contains> on a list and on a string, sort,
+C<limit> and C<offset> with C<total>, and without a filter: all records sorted by id,
+with no default limit.
+
+=item vectors
+
+Only when the backend does L<MCP::Data::Role::Backend::Vectors>, skipped otherwise:
+C<vector_state>, C<reset_vectors>, C<put_vector>, C<delete_vector> and
+C<nearest_vectors> with cosine scores, ties by id, restriction to ids, zero vectors,
+and the C<invalid_argument> and C<invalid_name> errors.
+
+=back
+
+Errors are expected as L<MCP::Data::Error> objects with the code named above.
+
 =func backend_ok
 
   backend_ok( $factory, $name );
 
-Runs the contract as one subtest.
+Runs the whole contract as one subtest named C<backend contract: $name>. C<$factory> is a
+code reference that returns a fresh, empty backend; C<$name> defaults to C<backend>.
+Returns what L<Test::More/subtest> returns, true when every check passed. Croaks when
+C<$factory> is not a code reference. Exported by default.
 
 =cut
