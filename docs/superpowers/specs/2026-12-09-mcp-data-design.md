@@ -170,8 +170,10 @@ schreibt Anführungszeichen. Das gehört in die Dokumentation.
 
 - `ref_type` muss beim Definieren noch nicht existieren, damit zwei Typen aufeinander
   verweisen können.
-- Beim Schreiben eines Datensatzes (`record_create`, `record_update`) müssen Zieltyp und
-  Zieldatensatz existieren.
+- Beim Schreiben eines Datensatzes müssen Zieltyp und Zieldatensatz existieren: bei
+  `record_create` für alle `ref`-Felder, bei `record_update` nur für die `ref`-Felder, die die
+  Änderung nennt (sonst ließe sich ein Datensatz nach dem Löschen seines Ziels gar nicht mehr
+  ändern). Festlegung der Hauptsession vom 2026-12-09.
 - Beim Lesen, Abfragen und beim Nachprüfen vorhandener Datensätze durch `type_define` wird
   nur die Form geprüft (gültige Id), nicht ob das Ziel noch da ist.
 - `type_delete` lehnt ab, solange ein anderer Typ mit `ref_type` auf diesen Typ zeigt.

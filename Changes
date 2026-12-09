@@ -13,3 +13,7 @@ Revision history for MCP-Data
     per record, answers filtered queries and holds a cosine vector index.
   - MCP::Data::Test::Backend ships the contract test another backend runs
     to prove it fits.
+  - The MCP::Data server with nine tools: type_define, type_list, type_get
+    and type_delete for data types, record_create, record_get,
+    record_update, record_delete and record_query for records; failures come
+    back as tool results with an error code.
