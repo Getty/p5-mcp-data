@@ -1,0 +1,25 @@
+---
+claimed_at: 2026-12-09T23:48:40Z
+claimed_by: p5-mcp-data
+class: standard
+completed: 2026-12-09T23:48:39Z
+created: 2026-12-09T22:00:37Z
+id: 17
+priority: low
+started: 2026-12-09T23:33:24Z
+status: done
+tags:
+- tests
+title: 'Werkzeug-Tests: drei kleine Luecken'
+updated: 2026-12-09T23:48:40Z
+---
+
+Aus dem Review von k8/k9: (1) record_query mit offset != 0 durch das Werkzeug; (2) ein unlesbares Verweisziel zaehlt als vorhanden; (3) Id-Pruefung in record_create vor dem Backend (Backend-Stellvertreter, der nicht aufgerufen werden darf). Code ist richtig, nur ungetestet.
+
+Aus dem Review von k13 dazu: (4) record_search mit gueltigem limit wirkt (limit 1 -> 1 Treffer); (5) Grenze limit 100 erlaubt, 101 nicht; (6) Embedder mit Backend ohne Vectors-Rolle -> kein record_search; (7) idempotentHint true bei record_search; (8) limit als JSON-Boolean abgelehnt.
+
+Worker und Tests fertig (Data.pm; t/tools-type.t, tools-query.t, tools-record.t, tools-search.t). prove 508, dzil test 519 gruen. Gemeinsamer Review mit k17/k23.
+
+Review: bestanden (isoliert dzil test 513, alle 9 Mutanten gefangen).
+
+Committed in f140ea2 (together with k23); dzil test on a clean clone of HEAD: 513 tests, PASS.
