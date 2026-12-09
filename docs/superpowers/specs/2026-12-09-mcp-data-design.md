@@ -156,7 +156,7 @@ Dateien, die ein Mensch bearbeitet hat.
 | Typ | gültig | gespeichert als |
 |---|---|---|
 | `string` | jeder einfache Wert (auch Zahl oder Wahrheitswert), keine Liste, kein Objekt | Text |
-| `integer` | passt auf `^-?[0-9]+$` (also auch `"5"`, nicht `5.0`) | Zahl |
+| `integer` | passt auf `^-?[0-9]+$` (also auch `"5"`, nicht der Text `"5.0"`; eine JSON-Zahl `5.0` kommt dekodiert als 5 an und gilt, k21) | Zahl |
 | `number` | sieht aus wie eine Dezimalzahl, kein `NaN`/`Inf` | Zahl |
 | `boolean` | JSON/YAML-Wahrheitswert, `0`, `1`, `"true"`, `"false"` | Wahrheitswert |
 | `date` | `YYYY-MM-DD` und ein echtes Kalenderdatum (`2023-02-30` ist ungültig) | Text |
