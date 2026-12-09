@@ -22,13 +22,18 @@ our @EXPORT = qw( backend_ok );
 #### Entry point
 
 sub backend_ok {
-  my ( $factory, $name ) = @_;
+  my ( $factory, $name, %opt ) = @_;
   croak __PACKAGE__.'::backend_ok needs a code ref that builds a fresh, empty backend'
     unless ref $factory eq 'CODE';
+  my @unknown = grep { $_ ne 'break_type' } sort keys %opt;
+  croak __PACKAGE__.'::backend_ok unknown option '.join( ', ', @unknown ) if @unknown;
+  croak __PACKAGE__.'::backend_ok option break_type needs a code ref'
+    if exists $opt{break_type} && ref $opt{break_type} ne 'CODE';
   $name //= 'backend';
   local $Test::Builder::Level = $Test::Builder::Level + 1;
   return subtest 'backend contract: '.$name => sub {
     subtest types      => sub { _test_types( $factory->() ) };
+    subtest unreadable => sub { _test_unreadable( $factory->(), $opt{break_type} ) };
     subtest records    => sub { _test_records( $factory->() ) };
     subtest characters => sub { _test_characters( $factory->() ) };
     subtest names      => sub { _test_names( $factory->() ) };
@@ -181,6 +186,22 @@ sub _test_types {
   is_deeply( $backend->type_names, [ qw( kontakt ) ], 'delete_type removes the type' );
   is( $backend->load_type('firma'), undef, 'a deleted type loads as undef' );
   is( $backend->count_records('kontakt'), 0, 'a new type has no records' );
+}
+
+#### unreadable (only with a break_type hook)
+
+sub _test_unreadable {
+  my ( $backend, $break ) = @_;
+  plan skip_all => 'no break_type hook given to backend_ok, so unreadable_type of load_type is not checked'
+    unless $break;
+
+  $backend->save_type( _kontakt() );
+  $backend->save_type( _firma() );
+  $break->( $backend, 'kontakt' );
+
+  _throws( sub { $backend->load_type('kontakt') }, 'unreadable_type',
+    'load_type of a broken definition throws unreadable_type' );
+  is_deeply( $backend->type_names, [ qw( firma kontakt ) ], 'type_names still lists the broken type' );
 }
 
 #### records
@@ -426,6 +447,15 @@ sub _test_vectors {
     'invalid_argument', 'put_vector with a non-number throws invalid_argument' );
   ok( !exists $backend->vector_state('kontakt')->{hashes}{'0001'}, 'a rejected put_vector stores nothing' );
 
+  my $unknown = 'type "gibtsnicht"';
+  _throws( sub { $backend->vector_state('gibtsnicht') },                       'unknown_type', 'vector_state: '.$unknown );
+  _throws( sub { $backend->reset_vectors( 'gibtsnicht', 'fake-1', 3 ) },       'unknown_type', 'reset_vectors: '.$unknown );
+  _throws( sub { $backend->put_vector( 'gibtsnicht', '0001', $hash{'0001'}, [ 1, 0, 0 ] ) },
+    'unknown_type', 'put_vector: '.$unknown );
+  _throws( sub { $backend->delete_vector( 'gibtsnicht', '0001' ) },            'unknown_type', 'delete_vector: '.$unknown );
+  _throws( sub { $backend->nearest_vectors( 'gibtsnicht', [ 1, 0, 0 ], 10, undef ) },
+    'unknown_type', 'nearest_vectors: '.$unknown );
+
   _throws( sub { $backend->vector_state('../x') }, 'invalid_name', 'vector_state checks the type name' );
   _throws( sub { $backend->put_vector( 'kontakt', '../x', $hash{'0001'}, [ 1, 0, 0 ] ) },
     'invalid_name', 'put_vector checks the id' );
@@ -485,6 +515,27 @@ This is how this distribution tests L<MCP::Data::Backend::YAML>:
 
 For a database backend, the factory would create an empty schema or database each time.
 
+=head2 Checking unreadable definitions
+
+Whether C<load_type> throws C<unreadable_type> for a stored definition that cannot be
+read is only checked when you tell the contract how to break one: pass a C<break_type>
+hook. It gets the backend and a type name, after that type was saved, and must leave
+the type's stored definition unreadable while the type itself stays stored. The YAML
+backend's test writes broken YAML into F<_type.yaml>:
+
+  backend_ok(
+    sub { ... },
+    'YAML',
+    break_type => sub {
+      my ( $backend, $type_name ) = @_;
+      $backend->dir->child( $type_name, '_type.yaml' )->spew_raw("name: [kaputt\n");
+    },
+  );
+
+A database backend would, for example, write text that is no definition into the row
+of the type. Without the hook the C<unreadable> part is skipped, and its skip message
+says why.
+
 =head2 What it checks
 
 Each part runs as a subtest of its own:
@@ -494,6 +545,11 @@ Each part runs as a subtest of its own:
 =item types
 
 C<type_names>, C<load_type>, C<save_type> (create and replace) and C<delete_type>.
+
+=item unreadable
+
+Only with a C<break_type> hook, skipped otherwise: C<load_type> of a broken definition
+throws C<unreadable_type>, and C<type_names> still lists that type.
 
 =item records
 
@@ -526,7 +582,8 @@ with no default limit.
 Only when the backend does L<MCP::Data::Role::Backend::Vectors>, skipped otherwise:
 C<vector_state>, C<reset_vectors>, C<put_vector>, C<delete_vector> and
 C<nearest_vectors> with cosine scores, ties by id, restriction to ids, zero vectors,
-and the C<invalid_argument> and C<invalid_name> errors.
+and the C<invalid_argument> and C<invalid_name> errors. All five methods throw
+C<unknown_type> for a type that does not exist.
 
 =back
 
@@ -535,10 +592,13 @@ Errors are expected as L<MCP::Data::Error> objects with the code named above.
 =func backend_ok
 
   backend_ok( $factory, $name );
+  backend_ok( $factory, $name, break_type => sub { my ( $backend, $type_name ) = @_; ... } );
 
 Runs the whole contract as one subtest named C<backend contract: $name>. C<$factory> is a
 code reference that returns a fresh, empty backend; C<$name> defaults to C<backend>.
-Returns what L<Test::More/subtest> returns, true when every check passed. Croaks when
-C<$factory> is not a code reference. Exported by default.
+The optional C<break_type> is a code reference that makes the stored definition of the
+named type unreadable (see L</Checking unreadable definitions>). Returns what
+L<Test::More/subtest> returns, true when every check passed. Croaks when C<$factory> or
+C<break_type> is not a code reference, and on an unknown option. Exported by default.
 
 =cut

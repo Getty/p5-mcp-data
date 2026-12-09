@@ -128,6 +128,9 @@ C<unreadable_type> when the stored definition cannot be read or is no valid defi
 of this type. L<MCP::Data> skips a type that throws C<unreadable_type> where it walks
 every type (C<type_list>, the ref check of C<type_delete>) and names it in their
 C<warnings>; any other exception from here still makes those tools fail.
+L<MCP::Data::Test::Backend> checks C<unreadable_type> only when it is given a
+C<break_type> hook that breaks a stored definition (see
+L<MCP::Data::Test::Backend/Checking unreadable definitions>).
 
 =method save_type
 

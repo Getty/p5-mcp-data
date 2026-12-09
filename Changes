@@ -14,7 +14,9 @@ Revision history for MCP-Data
     be read, not valid UTF-8, not valid YAML), as do files whose name is no
     valid record id; hidden files are passed over.
   - MCP::Data::Test::Backend ships the contract test another backend runs
-    to prove it fits.
+    to prove it fits; the vector methods must throw unknown_type for a
+    missing type, and an optional break_type hook checks that load_type of
+    a broken definition throws unreadable_type.
   - The MCP::Data server with nine tools: type_define, type_list, type_get
     and type_delete for data types, record_create, record_get,
     record_update, record_delete and record_query for records; failures come

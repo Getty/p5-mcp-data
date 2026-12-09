@@ -47,10 +47,10 @@ and gives it back. All vectors of one type have the same length, C<dimensions>, 
 from one model.
 
 Every method checks the type name and, where one is given, the record id, and throws
-C<invalid_name> for a bad one (see L<MCP::Data::Role::Backend>);
-L<MCP::Data::Backend::YAML> also throws C<unknown_type> for a type that does not exist.
-Arguments of the wrong form throw C<invalid_argument>. L<MCP::Data::Test::Backend> tests this role too, when the
-backend does it.
+C<invalid_name> for a bad one (see L<MCP::Data::Role::Backend>), and C<unknown_type>
+for a type that does not exist. Arguments of the wrong form throw C<invalid_argument>.
+L<MCP::Data::Test::Backend> tests this role too, these errors included, when the backend
+does it.
 
 =head1 REQUIRED METHODS
 

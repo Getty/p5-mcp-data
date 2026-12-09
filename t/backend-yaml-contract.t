@@ -15,6 +15,10 @@ backend_ok(
     return MCP::Data::Backend::YAML->new( dir => $dirs[-1]->stringify );
   },
   'YAML',
+  break_type => sub {
+    my ( $backend, $type_name ) = @_;
+    $backend->dir->child( $type_name, '_type.yaml' )->spew_raw("name: [kaputt\n");
+  },
 );
 
 done_testing;
