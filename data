@@ -1,0 +1,18 @@
+---
+class: standard
+completed: 2026-12-09T23:33:22Z
+created: 2026-12-09T22:38:17Z
+id: 24
+priority: medium
+started: 2026-12-09T23:33:22Z
+status: done
+tags:
+- release
+- decision
+title: 'Release: Remote und Tarball-Inhalt festlegen'
+updated: 2026-12-09T23:33:22Z
+---
+
+Aus k15: (1) kein git-Remote; [@Author::GETTY] pusht nach origin (remotes_must_exist), META ohne repository/bugtracker, CONTRIBUTING-Text verweist auf ein Repository. (2) Der Tarball enthaelt alle getrackten Dateien: docs/superpowers, docs/research, OWNERS, .ack.md, .worktreeinclude, .claude/, CLAUDE.md, misc/agent-context. Entscheidung des Maintainers, dann worker (dist.ini) oder main.
+
+Entscheidung Maintainer 2026-12-09: kein Release, kein Remote; alles bleibt lokal im git und wird spaeter auf eine andere Maschine geschoben. Tarball-Inhalt bleibt wie er ist (alles Getrackte). Nichts zu tun.
