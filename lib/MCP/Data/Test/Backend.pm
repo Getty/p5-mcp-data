@@ -1,0 +1,464 @@
+package MCP::Data::Test::Backend;
+# ABSTRACT: Contract test every MCP::Data backend has to pass
+
+use strict;
+use warnings;
+use utf8;
+
+use Carp qw( croak );
+use Digest::SHA qw( sha256_hex );
+use Exporter qw( import );
+use JSON::MaybeXS qw( JSON );
+use Scalar::Util qw( blessed );
+use Test::More import => [ qw( diag is is_deeply note ok plan subtest ) ];
+
+use MCP::Data::Filter;
+use MCP::Data::Type;
+
+our $VERSION = '0.001';
+
+our @EXPORT = qw( backend_ok );
+
+#### Entry point
+
+sub backend_ok {
+  my ( $factory, $name ) = @_;
+  croak __PACKAGE__.'::backend_ok needs a code ref that builds a fresh, empty backend'
+    unless ref $factory eq 'CODE';
+  $name //= 'backend';
+  local $Test::Builder::Level = $Test::Builder::Level + 1;
+  return subtest 'backend contract: '.$name => sub {
+    subtest types      => sub { _test_types( $factory->() ) };
+    subtest records    => sub { _test_records( $factory->() ) };
+    subtest characters => sub { _test_characters( $factory->() ) };
+    subtest names      => sub { _test_names( $factory->() ) };
+    subtest find       => sub { _test_find($factory) };
+    subtest vectors    => sub { _test_vectors( $factory->() ) };
+  };
+}
+
+#### Fixtures
+# Every call builds fresh values: a backend may stringify what it writes, and the
+# expected side must keep its numbers numbers.
+
+sub _kontakt_definition {
+  return {
+    name        => 'kontakt',
+    description => 'Menschen, mit denen wir zu tun haben',
+    fields      => {
+      name       => { type => 'string', required => JSON->true },
+      geburtstag => { type => 'date' },
+      firma      => { type => 'ref', ref_type => 'firma' },
+      tags       => { type => 'list', items => 'string' },
+      alter      => { type => 'integer' },
+      groesse    => { type => 'number' },
+      aktiv      => { type => 'boolean' },
+    },
+    embed => [ qw( name tags ) ],
+  };
+}
+
+sub _firma_definition {
+  return {
+    name   => 'firma',
+    fields => {
+      name => { type => 'string', required => JSON->true },
+    },
+  };
+}
+
+sub _ada {
+  return {
+    name       => 'Ada Lovelace',
+    geburtstag => '1815-12-10',
+    firma      => 'analytical',
+    tags       => [ qw( mathematik london ) ],
+    alter      => 36,
+    groesse    => 1.5,
+    aktiv      => JSON->true,
+  };
+}
+
+sub _ada_updated {
+  return {
+    name  => 'Ada King',
+    alter => 37,
+    aktiv => JSON->false,
+  };
+}
+
+sub _find_records {
+  return (
+    '0001' => { name => 'Ada Lovelace',    firma => 'analytical', tags => [ qw( mathematik london ) ],     alter => 36 },
+    '0002' => { name => 'Charles Babbage', firma => 'analytical', tags => [ qw( mathematik ) ],            alter => 79 },
+    '0003' => { name => 'Grace Hopper',    firma => 'navy',       tags => [ qw( informatik ) ],            alter => 85 },
+    '0004' => { name => 'Alan Turing',                            tags => [ qw( mathematik informatik ) ], alter => 41 },
+    '0005' => { name => 'Konrad Zuse',     firma => 'zuse',                                                alter => 85 },
+  );
+}
+
+sub _kontakt { MCP::Data::Type->from_definition( _kontakt_definition() ) }
+sub _firma   { MCP::Data::Type->from_definition( _firma_definition() ) }
+
+#### Helpers
+
+sub _json { JSON::MaybeXS->new( canonical => 1, convert_blessed => 1, allow_nonref => 1 ) }
+
+# JSON text shows what a client gets: a number stays a number, a string a string,
+# a boolean true/false. Encode a freshly fetched value before anything else reads it.
+sub _same_json {
+  my ( $got, $expected, $label ) = @_;
+  local $Test::Builder::Level = $Test::Builder::Level + 1;
+  my $json = _json();
+  return is( $json->encode($got), $json->encode($expected), $label );
+}
+
+sub _error_of {
+  my ( $code ) = @_;
+  my $ok  = eval { $code->(); 1 };
+  my $err = $@;
+  return $ok ? undef : $err;
+}
+
+sub _throws {
+  my ( $code, $expected, $label ) = @_;
+  local $Test::Builder::Level = $Test::Builder::Level + 1;
+  my $err = _error_of($code);
+  my $got = blessed($err) && $err->isa('MCP::Data::Error') ? $err->code : undef;
+  return is( $got, $expected, $label )
+    || diag( defined $err ? 'exception: '.$err : 'no exception' );
+}
+
+sub _lives {
+  my ( $code, $label ) = @_;
+  local $Test::Builder::Level = $Test::Builder::Level + 1;
+  my $err = _error_of($code);
+  return ok( !defined $err, $label ) || diag( 'exception: '.$err );
+}
+
+sub _ids { [ map { $_->{id} } @{ $_[0] } ] }
+
+sub _scores_ok {
+  my ( $got, $expected, $label ) = @_;
+  local $Test::Builder::Level = $Test::Builder::Level + 1;
+  is_deeply( _ids($got), [ map { $_->[0] } @$expected ], $label.': ids in order' );
+  for my $i ( 0 .. $#$expected ) {
+    my $score = $got->[$i] ? $got->[$i]{score} : undef;
+    ok( defined $score && abs( $score - $expected->[$i][1] ) < 1e-9,
+      $label.': score of '.$expected->[$i][0].' is '.$expected->[$i][1] )
+      || diag( 'got score '.( $score // 'undef' ) );
+  }
+}
+
+#### types
+
+sub _test_types {
+  my ( $backend ) = @_;
+
+  is_deeply( $backend->type_names, [], 'an empty backend has no types' );
+  is( $backend->load_type('gibtsnicht'), undef, 'load_type of an unknown type is undef' );
+
+  my $kontakt = _kontakt();
+  $backend->save_type($kontakt);
+  my $loaded = $backend->load_type('kontakt');
+  ok( blessed($loaded) && $loaded->isa('MCP::Data::Type'), 'load_type returns an MCP::Data::Type' );
+  _same_json( $loaded->to_definition, _kontakt()->to_definition, 'saved definition comes back the same' );
+  is_deeply( $backend->load_type('kontakt')->to_definition, _kontakt()->to_definition,
+    'saved definition comes back the same (is_deeply)' );
+
+  $backend->save_type( _firma() );
+  is_deeply( $backend->type_names, [ qw( firma kontakt ) ], 'type_names is sorted' );
+
+  my $changed = _kontakt_definition();
+  $changed->{description} = 'geändert';
+  $changed->{fields}{notiz} = { type => 'string' };
+  $backend->save_type( MCP::Data::Type->from_definition($changed) );
+  _same_json( $backend->load_type('kontakt')->to_definition,
+    MCP::Data::Type->from_definition($changed)->to_definition, 'save_type replaces a type' );
+  is_deeply( $backend->type_names, [ qw( firma kontakt ) ], 'replacing does not add a type' );
+
+  $backend->delete_type('firma');
+  is_deeply( $backend->type_names, [ qw( kontakt ) ], 'delete_type removes the type' );
+  is( $backend->load_type('firma'), undef, 'a deleted type loads as undef' );
+  is( $backend->count_records('kontakt'), 0, 'a new type has no records' );
+}
+
+#### records
+
+sub _test_records {
+  my ( $backend ) = @_;
+  $backend->save_type( _kontakt() );
+
+  is( $backend->count_records('kontakt'), 0, 'count_records of an empty type is 0' );
+
+  is( $backend->create_record( 'kontakt', undef, _ada() ), '0001', 'first id is 0001' );
+  _same_json( $backend->get_record( 'kontakt', '0001' ), _ada(),
+    'get_record returns the same data: strings, numbers, booleans, lists' );
+  is_deeply( $backend->get_record( 'kontakt', '0001' ), _ada(), 'get_record returns the same data (is_deeply)' );
+  my $got = $backend->get_record( 'kontakt', '0001' );
+  ok( $got->{aktiv}, 'true stays true' );
+
+  is( $backend->create_record( 'kontakt', undef, { name => 'Zwei' } ), '0002', 'second id is 0002' );
+  is( $backend->create_record( 'kontakt', 'analytical', { name => 'Analytical' } ), 'analytical',
+    'a given id is used' );
+  is( $backend->create_record( 'kontakt', '0007', { name => 'Sieben' } ), '0007', 'a given numeric id is used' );
+  is( $backend->create_record( 'kontakt', undef, { name => 'Acht' } ), '0008',
+    'next id is the highest numeric id + 1, other ids do not count' );
+  is( $backend->create_record( 'kontakt', '9999', { name => 'Viele' } ), '9999', 'id 9999' );
+  is( $backend->create_record( 'kontakt', undef, { name => 'Mehr' } ), '10000', 'after 9999 comes 10000' );
+  is( $backend->create_record( 'kontakt', undef, { name => 'Noch mehr' } ), '10001', 'after 10000 comes 10001' );
+  is( $backend->count_records('kontakt'), 8, 'count_records counts every record' );
+
+  # An all-digit id longer than 18 digits is a valid id, but the next id is
+  # counted from the all-digit ids of at most 18 digits only.
+  $backend->save_type( _firma() );
+  $backend->create_record( 'firma', '0003', { name => 'Drei' } );
+  is( $backend->create_record( 'firma', '9223372036854775807', { name => 'Lang' } ), '9223372036854775807',
+    'a given 19-digit id is used' );
+  my $id = eval { $backend->create_record( 'firma', undef, { name => 'Vier' } ) };
+  is( $id, '0004', 'after 0003 and 9223372036854775807 comes 0004: ids over 18 digits do not count' )
+    || diag( 'exception: '.( $@ // '' ) );
+  is( $backend->create_record( 'firma', '1234567890123456789012345', { name => 'Sehr lang' } ),
+    '1234567890123456789012345', 'a given 25-digit id is used' );
+  $id = eval { $backend->create_record( 'firma', undef, { name => 'Fuenf' } ) };
+  is( $id, '0005', 'after 0004 and a 25-digit id comes 0005' ) || diag( 'exception: '.( $@ // '' ) );
+  is( $backend->count_records('firma'), 5, 'the long ids are records like any other' );
+
+  _throws( sub { $backend->create_record( 'kontakt', '0001', { name => 'Doppelt' } ) },
+    'record_exists', 'a duplicate id throws record_exists' );
+  _throws( sub { $backend->create_record( 'kontakt', 'analytical', { name => 'Doppelt' } ) },
+    'record_exists', 'a duplicate given id throws record_exists' );
+  _same_json( $backend->get_record( 'kontakt', '0001' ), _ada(), 'a failed create leaves the record alone' );
+  is( $backend->count_records('kontakt'), 8, 'a failed create adds nothing' );
+
+  $backend->update_record( 'kontakt', '0001', _ada_updated() );
+  _same_json( $backend->get_record( 'kontakt', '0001' ), _ada_updated(),
+    'update_record replaces the whole record, false stays false' );
+  ok( !$backend->get_record( 'kontakt', '0001' )->{aktiv}, 'false stays false' );
+  is( $backend->count_records('kontakt'), 8, 'update_record does not change the count' );
+  _throws( sub { $backend->update_record( 'kontakt', 'gibtsnicht', { name => 'X' } ) },
+    'unknown_record', 'update_record of an unknown id throws unknown_record' );
+  is( $backend->get_record( 'kontakt', 'gibtsnicht' ), undef, 'a failed update creates nothing' );
+
+  $backend->delete_record( 'kontakt', '0001' );
+  is( $backend->get_record( 'kontakt', '0001' ), undef, 'a deleted record is gone' );
+  is( $backend->count_records('kontakt'), 7, 'delete_record lowers the count' );
+  _throws( sub { $backend->delete_record( 'kontakt', '0001' ) },
+    'unknown_record', 'deleting it again throws unknown_record' );
+  _throws( sub { $backend->delete_record( 'kontakt', 'gibtsnicht' ) },
+    'unknown_record', 'delete_record of an unknown id throws unknown_record' );
+}
+
+#### characters (text that means something else in YAML)
+
+sub _test_characters {
+  my ( $backend ) = @_;
+  $backend->save_type( _kontakt() );
+
+  my @texts = (
+    'yes', 'no', 'true', 'null', '~', '', '1e3', '0x1A', '3.10', '01234', '2023-01-01',
+    "Zeile 1\nZeile 2", "Zeile mit Ende\n", '  Leerzeichen rundherum  ',
+    'Grüße 🎉', ': #', '- punkt', '&anker', '*alias', '!tag', '"zitat"', "'zitat'",
+  );
+  for my $text (@texts) {
+    ( my $shown = $text ) =~ s/([^\x20-\x7e])/sprintf( '\\x{%x}', ord $1 )/ge;
+    my $id = $backend->create_record( 'kontakt', undef, { name => $text } );
+    _same_json( $backend->get_record( 'kontakt', $id ), { name => $text },
+      'string "'.$shown.'" comes back as the same text' );
+  }
+}
+
+#### names (nothing from a request reaches a path unchecked)
+
+sub _test_names {
+  my ( $backend ) = @_;
+  $backend->save_type( _kontakt() );
+  $backend->create_record( 'kontakt', '0001', { name => 'Ada' } );
+
+  for my $bad ( '../x', 'Kontakt', '', 'a/b', '_type', '.', '..', 'x' x 65 ) {
+    my $n = 'type name "'.$bad.'"';
+    _throws( sub { $backend->load_type($bad) },     'invalid_name', 'load_type: '.$n );
+    _throws( sub { $backend->delete_type($bad) },   'invalid_name', 'delete_type: '.$n );
+    _throws( sub { $backend->count_records($bad) }, 'invalid_name', 'count_records: '.$n );
+    _throws( sub { $backend->create_record( $bad, undef, { name => 'X' } ) }, 'invalid_name', 'create_record: '.$n );
+    _throws( sub { $backend->get_record( $bad, '0001' ) },                    'invalid_name', 'get_record: '.$n );
+    _throws( sub { $backend->update_record( $bad, '0001', { name => 'X' } ) }, 'invalid_name', 'update_record: '.$n );
+    _throws( sub { $backend->delete_record( $bad, '0001' ) },                 'invalid_name', 'delete_record: '.$n );
+  }
+
+  my $unknown = 'type "gibtsnicht"';
+  is( _error_of( sub { $backend->load_type('gibtsnicht') } ), undef, 'load_type: '.$unknown.' does not throw' );
+  _throws( sub { $backend->delete_type('gibtsnicht') },   'unknown_type', 'delete_type: '.$unknown );
+  _throws( sub { $backend->count_records('gibtsnicht') }, 'unknown_type', 'count_records: '.$unknown );
+  _throws( sub { $backend->create_record( 'gibtsnicht', undef, { name => 'X' } ) }, 'unknown_type', 'create_record: '.$unknown );
+  _throws( sub { $backend->get_record( 'gibtsnicht', '0001' ) },                    'unknown_type', 'get_record: '.$unknown );
+  _throws( sub { $backend->update_record( 'gibtsnicht', '0001', { name => 'X' } ) }, 'unknown_type', 'update_record: '.$unknown );
+  _throws( sub { $backend->delete_record( 'gibtsnicht', '0001' ) },                 'unknown_type', 'delete_record: '.$unknown );
+
+  for my $bad ( '../../etc/passwd', '../x', '_type', '_index', 'A', '', 'a/b', '.', '..', 'a.yaml', '-a', '_a', 'x' x 65 ) {
+    my $n = 'id "'.$bad.'"';
+    _throws( sub { $backend->create_record( 'kontakt', $bad, { name => 'X' } ) }, 'invalid_name', 'create_record: '.$n );
+    _throws( sub { $backend->get_record( 'kontakt', $bad ) },                    'invalid_name', 'get_record: '.$n );
+    _throws( sub { $backend->update_record( 'kontakt', $bad, { name => 'X' } ) }, 'invalid_name', 'update_record: '.$n );
+    _throws( sub { $backend->delete_record( 'kontakt', $bad ) },                 'invalid_name', 'delete_record: '.$n );
+  }
+
+  is_deeply( $backend->type_names, [ qw( kontakt ) ], 'no rejected call created a type' );
+  is( $backend->count_records('kontakt'), 1, 'no rejected call created or removed a record' );
+  _same_json( $backend->load_type('kontakt')->to_definition, _kontakt()->to_definition,
+    'no rejected call touched the type' );
+}
+
+#### find
+
+sub _test_find {
+  my ( $factory ) = @_;
+  my $backend = $factory->();
+  my $type    = _kontakt();
+  $backend->save_type($type);
+  $backend->save_type( _firma() );
+
+  my %records = _find_records();
+  $backend->create_record( 'kontakt', $_, $records{$_} ) for sort keys %records;
+
+  my $find = sub {
+    my ( $args ) = @_;
+    return $backend->find_records( $type, MCP::Data::Filter->build( $type, $args ) );
+  };
+
+  my $res = $find->( { filter => { firma => 'analytical' } } );
+  is_deeply( _ids( $res->{records} ), [ qw( 0001 0002 ) ], 'eq filter' );
+  is( $res->{total}, 2, 'eq filter: total' );
+  is_deeply( $res->{warnings}, [], 'eq filter: no warnings' );
+  my %expected = _find_records();
+  _same_json( $res->{records}[0], { id => '0001', data => $expected{'0001'} },
+    'a record comes as { id, data } with the stored data' );
+
+  $res = $find->( { filter => { tags => { contains => 'mathematik' } } } );
+  is_deeply( _ids( $res->{records} ), [ qw( 0001 0002 0004 ) ], 'contains on a list' );
+  is( $res->{total}, 3, 'contains on a list: total' );
+
+  $res = $find->( { filter => { name => { contains => 'OP' } } } );
+  is_deeply( _ids( $res->{records} ), [ qw( 0003 ) ], 'contains on a string ignores case' );
+
+  $res = $find->( { sort => [ { field => 'alter', dir => 'desc' } ] } );
+  is_deeply( _ids( $res->{records} ), [ qw( 0003 0005 0002 0004 0001 ) ], 'sort desc, a tie goes by id' );
+  is( $res->{total}, 5, 'sort: total' );
+
+  $res = $find->( { filter => { tags => { contains => 'mathematik' } }, limit => 2, offset => 1 } );
+  is_deeply( _ids( $res->{records} ), [ qw( 0002 0004 ) ], 'limit and offset cut the page' );
+  is( $res->{total}, 3, 'total counts the matches before limit and offset' );
+
+  $res = $find->( {} );
+  is_deeply( _ids( $res->{records} ), [ qw( 0001 0002 0003 0004 0005 ) ], 'an empty filter sorts by id' );
+
+  $res = $backend->find_records( _firma(), undef );
+  is_deeply( $res->{records}, [], 'empty type: no records' );
+  is( $res->{total}, 0, 'empty type: total 0' );
+  is_deeply( $res->{warnings}, [], 'empty type: no warnings' );
+
+  my $many = $factory->();
+  $many->save_type($type);
+  $many->create_record( 'kontakt', undef, { name => 'Nummer '.$_ } ) for 1 .. 60;
+  $res = $many->find_records( $type, undef );
+  is( scalar @{ $res->{records} }, 60, 'without a filter all 60 records come, no default limit' );
+  is( $res->{total}, 60, 'without a filter: total 60' );
+  is_deeply( _ids( $res->{records} ), [ map { sprintf '%04d', $_ } 1 .. 60 ], 'without a filter: sorted by id' );
+  is_deeply( $res->{warnings}, [], 'without a filter: no warnings' );
+}
+
+#### vectors (only for backends with MCP::Data::Role::Backend::Vectors)
+
+sub _test_vectors {
+  my ( $backend ) = @_;
+  plan skip_all => 'backend does not do MCP::Data::Role::Backend::Vectors'
+    unless blessed($backend) && $backend->can('does') && $backend->does('MCP::Data::Role::Backend::Vectors');
+
+  $backend->save_type( _kontakt() );
+  $backend->create_record( 'kontakt', $_, { name => 'Nummer '.$_ } ) for qw( 0001 0002 0003 0004 );
+
+  is_deeply( $backend->vector_state('kontakt'), { model => undef, dimensions => undef, hashes => {} },
+    'without an index the state is empty' );
+
+  my %hash = map { $_ => sha256_hex( 'name: Nummer '.$_."\n" ) } qw( 0001 0002 0003 0004 );
+  $backend->reset_vectors( 'kontakt', 'fake-1', 3 );
+  $backend->put_vector( 'kontakt', '0001', $hash{'0001'}, [ 1, 0, 0 ] );
+  $backend->put_vector( 'kontakt', '0002', $hash{'0002'}, [ 0, 1, 0 ] );
+  $backend->put_vector( 'kontakt', '0003', $hash{'0003'}, [ 0.6, 0.8, 0 ] );
+
+  my $state = $backend->vector_state('kontakt');
+  is( $state->{model}, 'fake-1', 'vector_state names the model' );
+  ok( defined $state->{dimensions} && $state->{dimensions} == 3, 'vector_state names the dimensions' );
+  is_deeply( $state->{hashes}, { map { $_ => $hash{$_} } qw( 0001 0002 0003 ) }, 'vector_state names the hashes' );
+
+  _scores_ok( $backend->nearest_vectors( 'kontakt', [ 1, 0, 0 ], 2, undef ),
+    [ [ '0001', 1 ], [ '0003', 0.6 ] ], 'nearest two' );
+  _scores_ok( $backend->nearest_vectors( 'kontakt', [ 1, 0, 0 ], 10, [ qw( 0002 0003 ) ] ),
+    [ [ '0003', 0.6 ], [ '0002', 0 ] ], 'restricted to two ids' );
+  _scores_ok( $backend->nearest_vectors( 'kontakt', [ 1, 0, 0 ], 10, undef ),
+    [ [ '0001', 1 ], [ '0003', 0.6 ], [ '0002', 0 ] ], 'limit above the count gives all' );
+  _scores_ok( $backend->nearest_vectors( 'kontakt', [ 0, 0, 1 ], 10, undef ),
+    [ [ '0001', 0 ], [ '0002', 0 ], [ '0003', 0 ] ], 'a tie goes by id' );
+  _scores_ok( $backend->nearest_vectors( 'kontakt', [ 0, 0, 0 ], 10, undef ),
+    [ [ '0001', 0 ], [ '0002', 0 ], [ '0003', 0 ] ], 'a zero query vector scores 0' );
+
+  $backend->put_vector( 'kontakt', '0004', $hash{'0004'}, [ 0, 0, 0 ] );
+  _scores_ok( $backend->nearest_vectors( 'kontakt', [ 0, 1, 0 ], 10, undef ),
+    [ [ '0002', 1 ], [ '0003', 0.8 ], [ '0001', 0 ], [ '0004', 0 ] ], 'a stored zero vector scores 0' );
+
+  $backend->put_vector( 'kontakt', '0002', $hash{'0001'}, [ 0, 0.8, 0.6 ] );
+  is( $backend->vector_state('kontakt')->{hashes}{'0002'}, $hash{'0001'}, 'put_vector replaces the hash' );
+  _scores_ok( $backend->nearest_vectors( 'kontakt', [ 0, 0, 1 ], 1, undef ),
+    [ [ '0002', 0.6 ] ], 'put_vector replaces the vector' );
+
+  $backend->delete_vector( 'kontakt', '0001' );
+  ok( !exists $backend->vector_state('kontakt')->{hashes}{'0001'}, 'delete_vector removes the hash' );
+  is_deeply( [ sort @{ _ids( $backend->nearest_vectors( 'kontakt', [ 1, 0, 0 ], 10, undef ) ) } ],
+    [ qw( 0002 0003 0004 ) ], 'a deleted vector is no longer found' );
+  _lives( sub { $backend->delete_vector( 'kontakt', '0001' ) }, 'delete_vector of a deleted entry lives' );
+  _lives( sub { $backend->delete_vector( 'kontakt', '0099' ) }, 'delete_vector of a missing entry lives' );
+
+  _throws( sub { $backend->put_vector( 'kontakt', '0001', $hash{'0001'}, [ 1, 0 ] ) },
+    'invalid_argument', 'put_vector with the wrong length throws invalid_argument' );
+  _throws( sub { $backend->put_vector( 'kontakt', '0001', $hash{'0001'}, [ 1, 0, 0, 0 ] ) },
+    'invalid_argument', 'put_vector with too many elements throws invalid_argument' );
+  _throws( sub { $backend->put_vector( 'kontakt', '0001', $hash{'0001'}, [ 'a', 0, 0 ] ) },
+    'invalid_argument', 'put_vector with a non-number throws invalid_argument' );
+  ok( !exists $backend->vector_state('kontakt')->{hashes}{'0001'}, 'a rejected put_vector stores nothing' );
+
+  _throws( sub { $backend->vector_state('../x') }, 'invalid_name', 'vector_state checks the type name' );
+  _throws( sub { $backend->put_vector( 'kontakt', '../x', $hash{'0001'}, [ 1, 0, 0 ] ) },
+    'invalid_name', 'put_vector checks the id' );
+
+  $backend->reset_vectors( 'kontakt', 'fake-2', 2 );
+  is_deeply( $backend->vector_state('kontakt'), { model => 'fake-2', dimensions => 2, hashes => {} },
+    'reset_vectors empties the index and holds the new model and dimensions' );
+  is_deeply( $backend->nearest_vectors( 'kontakt', [ 1, 0 ], 10, undef ), [], 'after reset nothing is found' );
+  _lives( sub { $backend->put_vector( 'kontakt', '0001', $hash{'0001'}, [ 1, 0 ] ) },
+    'after reset the new dimensions apply' );
+}
+
+1;
+
+=head1 SYNOPSIS
+
+  use Test::More;
+  use MCP::Data::Test::Backend qw( backend_ok );
+
+  backend_ok( sub { My::Backend->new( ... ) }, 'My::Backend' );
+
+  done_testing;
+
+=head1 DESCRIPTION
+
+The contract test for backends of L<MCP::Data>. It gets a code reference that builds a
+fresh, empty backend and checks the whole interface of L<MCP::Data::Role::Backend>, and
+of L<MCP::Data::Role::Backend::Vectors> when the backend does that role.
+
+=func backend_ok
+
+  backend_ok( $factory, $name );
+
+Runs the contract as one subtest.
+
+=cut

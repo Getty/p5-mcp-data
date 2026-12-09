@@ -7,3 +7,9 @@ Revision history for MCP-Data
     against their type, failures raise MCP::Data::Error with a code.
   - Query filters (MCP::Data::Filter): per-field operators checked against
     the type, sort on several fields, strict limit and offset paging.
+  - Pluggable backends: the MCP::Data::Role::Backend interface and the
+    optional MCP::Data::Role::Backend::Vectors for similarity search.
+  - MCP::Data::Backend::YAML keeps one directory per type and one YAML file
+    per record, answers filtered queries and holds a cosine vector index.
+  - MCP::Data::Test::Backend ships the contract test another backend runs
+    to prove it fits.
