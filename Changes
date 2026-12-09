@@ -17,3 +17,6 @@ Revision history for MCP-Data
     and type_delete for data types, record_create, record_get,
     record_update, record_delete and record_query for records; failures come
     back as tool results with an error code.
+  - Optional embedding through a Langertha engine (MCP::Data::Embedder) and
+    similarity search over the records of a type (MCP::Data::Search), kept
+    current in the YAML backend's vector index.
