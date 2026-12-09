@@ -1,0 +1,34 @@
+---
+claimed_at: 2026-12-09T22:56:50Z
+claimed_by: p5-mcp-data
+class: standard
+completed: 2026-12-09T22:56:50Z
+created: 2026-12-09T22:18:44Z
+id: 19
+priority: medium
+started: 2026-12-09T22:56:50Z
+status: done
+tags:
+- bug
+- yaml
+title: type_list scheitert ganz an einer kaputten _type.yaml
+updated: 2026-12-09T22:56:50Z
+---
+
+Aus k14: eine kaputte _type.yaml laesst type_list mit internal scheitern. Erwartet nach dem Geist des Entwurfs: andere Typen weiter listen, den kaputten als warning nennen.
+
+Festlegung Hauptsession: list_types/type_list ueberspringt eine kaputte _type.yaml und meldet sie in warnings als { id => Typname, reason } (gleiche Form wie bei Datensaetzen, kein Pfad). type_get auf diesen Typ bleibt ein Fehler (unreadable_type? sonst internal -> klaeren im Worker-Schritt). Schritt 1: test-writer.
+
+Schritt 1 fertig (Tests rot). Festlegungen: kaputte Definition -> neuer Code unreadable_type (nicht internal); type_list traegt warnings immer (wie record_query); reason = Meldung aus load_type; type_delete ueberspringt kaputte Typen bei der Verweispruefung und meldet sie als warning. Schritt 2: worker, dann doc-writer (POD in YAML.pm, Role/Backend.pm, Error.pm, Data.pm).
+
+type_delete-Tests gestaged. Festlegung: type_delete traegt warnings nur, wenn nicht leer; type_list immer.
+
+Worker Schritt 2: YAML.pm/Data.pm, unreadable_type, warnings. Offen: t/backend-yaml-find.t (Foo.yaml ist jetzt warning), Festlegung: type_define zaehlt falsch benannte Dateien nicht als unpassende Datensaetze (nur warnings mit gueltiger Id). Werkzeug-Beschreibungen fuer type_list/record_query anpassen. Danach doc-writer (POD-Liste im Bericht des Workers).
+
+Schritt 2 fertig: prove 489, dzil test 500 gruen. Schritt 3: doc-writer (POD).
+
+Schritt 3 fertig: POD in YAML.pm, Role/Backend.pm, Error.pm, Data.pm, README. Review.
+
+Review 1: bestanden (isoliert dzil test 486 gruen; 15 von 17 Mutanten gefangen). Nacharbeit in eigener Karte.
+
+2026-12-09 22:56 Committed in 34a62fb together with k20; HEAD dzil test 486 green.
