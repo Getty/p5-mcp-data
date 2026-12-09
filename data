@@ -1,0 +1,25 @@
+---
+claimed_at: 2026-12-09T21:59:43Z
+claimed_by: p5-mcp-data
+class: standard
+completed: 2026-12-09T21:59:43Z
+created: 2026-12-09T19:32:15Z
+depends_on:
+- 7
+id: 11
+priority: medium
+started: 2026-12-09T21:59:43Z
+status: done
+title: Vektor-Schnittstelle und YAML-Index (_index.yaml)
+updated: 2026-12-09T21:59:43Z
+---
+
+Plan: docs/superpowers/plans/2026-12-09-mcp-data.md, Task 9. Rolle MCP::Data::Role::Backend::Vectors, Kosinus im YAML-Backend, Vertragstest vectors. Entwurf: docs/superpowers/specs/2026-12-09-mcp-data-design.md. Ablauf: Tests (mcp-data-test-writer) -> Code (mcp-data-worker) -> mcp-data-reviewer -> Commit (mcp-data-release-manager). Agenten mit model opus. Check: prove -lr t und dzil test.
+
+Schritt: Tests vorab bei mcp-data-test-writer (parallel geschrieben nach den Interfaces im Plan).
+
+Review 1: bestanden; Commit zusammen mit k6.
+
+Review 2: bestanden (isoliert dzil test gruen, 384 Tests). Commit nach k5 (Vertragstest laedt Filter).
+
+2026-12-09 21:59 Committed 072b36f (Add the backend interface and the YAML backend (k6, k7, k11)); dzil test on isolated HEAD green, 384 tests.
