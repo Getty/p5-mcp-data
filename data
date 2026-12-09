@@ -1,0 +1,26 @@
+---
+claimed_at: 2026-12-09T21:59:42Z
+claimed_by: p5-mcp-data
+class: standard
+completed: 2026-12-09T21:59:42Z
+created: 2026-12-09T19:32:13Z
+depends_on:
+- 5
+- 6
+id: 7
+priority: high
+started: 2026-12-09T21:59:42Z
+status: done
+title: 'Abfrage im Backend: find_records'
+updated: 2026-12-09T21:59:42Z
+---
+
+Plan: docs/superpowers/plans/2026-12-09-mcp-data.md, Task 5. find_records im Vertragstest und im YAML-Backend, kaputte Dateien als warnings. Entwurf: docs/superpowers/specs/2026-12-09-mcp-data-design.md. Ablauf: Tests (mcp-data-test-writer) -> Code (mcp-data-worker) -> mcp-data-reviewer -> Commit (mcp-data-release-manager). Agenten mit model opus. Check: prove -lr t und dzil test.
+
+Schritt: Tests vorab bei mcp-data-test-writer (parallel geschrieben nach den Interfaces im Plan).
+
+Review 1: bestanden; Commit zusammen mit k6 (gleiche Datei) und nach k5.
+
+Review 2: bestanden (isoliert dzil test gruen, 384 Tests). Commit nach k5 (Vertragstest laedt Filter).
+
+2026-12-09 21:59 Committed 072b36f (Add the backend interface and the YAML backend (k6, k7, k11)); dzil test on isolated HEAD green, 384 tests.
