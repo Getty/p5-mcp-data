@@ -1,0 +1,18 @@
+# write ownership: <path><TAB><owner>; exact path wins, else the longest directory prefix
+lib/	mcp-data-worker
+bin/	mcp-data-worker
+share/	mcp-data-worker
+cpanfile	mcp-data-worker
+dist.ini	mcp-data-worker
+t/	mcp-data-test-writer
+xt/	mcp-data-test-writer
+README.md	mcp-data-doc-writer
+docs/	mcp-data-doc-writer
+docs/research/	mcp-data-researcher
+Changes	mcp-data-release-manager
+OWNERS	main
+CLAUDE.md	main
+.ack.md	main
+.gitignore	main
+.worktreeinclude	main
+.claude/	main

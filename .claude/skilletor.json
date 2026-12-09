@@ -1,0 +1,24 @@
+{
+  "targets": [
+    "claude"
+  ],
+  "sources": {
+    "getty": {
+      "git": "https://github.com/Getty/skills"
+    },
+    "karr": {
+      "git": "https://github.com/Getty/karr"
+    }
+  },
+  "install": {
+    "bundles": [
+      "getty-cpan-dist@getty"
+    ],
+    "skills": [
+      "getty-perl-core@getty",
+      "perl-release-dist-ini@getty",
+      "kanban-issues-karr-ticket@karr",
+      "kanban-issues-karr-coordination@karr"
+    ]
+  }
+}
