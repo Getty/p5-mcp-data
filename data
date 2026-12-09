@@ -1,0 +1,27 @@
+---
+claimed_at: 2026-12-09T23:33:23Z
+claimed_by: p5-mcp-data
+class: standard
+completed: 2026-12-09T23:33:23Z
+created: 2026-12-09T19:32:17Z
+depends_on:
+- 14
+id: 15
+priority: low
+started: 2026-12-09T23:33:23Z
+status: done
+title: Release-Pruefung ohne Release
+updated: 2026-12-09T23:33:23Z
+---
+
+Plan: docs/superpowers/plans/2026-12-09-mcp-data.md, Task 13. Owner: mcp-data-release-manager, model opus. dzil build, dzil test, Archivinhalt pruefen; Bericht an die Hauptsession. Kein Release, kein Tag, kein Push.
+
+Audit auf einer Kopie von HEAD 835d86b; k18 (Embedder/Search) laeuft noch, deren Stand wird nach dem k18-Commit nachgeprueft. Kein Release.
+
+2026-12-09 22:37 Audit on a HEAD 835d86b snapshot: dzil build clean; dzil test --release PASS (21 files, 479 tests); xt/embedding-live.t skipped (MCP_DATA_LIVE_EMBEDDING_ENGINE unset), not run by dzil test (top-level xt/). Suite also PASS with Langertha hidden (466). cpanm --notest install of the tarball into a scratch local::lib: bin/mcp-data --version = 'mcp-data 0.001', stdio round trip discover/tools-list/type_define/record_create/record_query OK. Blocks release: Embedder.pm and Search.pm ship without POD (follows k18); no git remote while the bundle pushes to origin and POD asks for pull requests. Owner call: tarball ships docs/, OWNERS, .ack.md, .worktreeinclude besides .claude/ and CLAUDE.md. Minor: Changes first bullet names the skeleton. Report to main session.
+
+Audit gelaufen (HEAD 835d86b): build, dzil test --release (479), Installation aus dem Tarball und stdio-Durchlauf gruen. Blockiert ein Release: (1) Embedder.pm/Search.pm ohne POD -> nach k18; (2) kein git-Remote, Git::Push im Bundle verlangt origin -> Entscheidung Maintainer. Dazu: Tarball enthaelt docs/, OWNERS, .ack.md, .claude/ (Entscheidung Maintainer); erster Changes-Punkt 'distribution skeleton' streichen (mit k18-Commit); xt/embedding-live.t laeuft in keinem dzil-Pfad; Kernmodule nicht in cpanfile (Info). Nach k18 erneut auf neuem HEAD.
+
+2026-12-09 22:58 Blocker (1) gone: Embedder.pm and Search.pm carry POD since 0a51e31 (k18), podchecker OK on the built dist; dzil test on a HEAD 0a51e31 copy: 502 PASS. The skeleton bullet in Changes was already dropped in 34a62fb. Still open: (2) no git remote vs Git::Push, tarball contents, both owner calls; full audit rerun on the new HEAD not yet done.
+
+Geschlossen: Audit gelaufen, POD-Blocker mit 0a51e31 behoben; Remote/Release entfallen laut Maintainer (k24). Erneutes Audit erst, wenn ein Release ansteht.
