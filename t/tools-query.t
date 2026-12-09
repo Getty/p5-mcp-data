@@ -73,6 +73,11 @@ subtest 'the example from the design' => sub {
   my $page = tool_ok( $app, 'record_query', { %example, limit => 1 } );
   is_deeply( ids($page), ['0002'], 'limit 1' );
   is( $page->{total}, 2, 'total counts before limit' );
+
+  # k17 (1): offset reaches the query through the tool.
+  my $skipped = tool_ok( $app, 'record_query', { %example, offset => 1 } );
+  is_deeply( ids($skipped), ['0001'], 'offset 1 skips Ada Lovelace' );
+  is( $skipped->{total}, 2, 'total counts before offset' );
 };
 
 subtest 'invalid filter' => sub {

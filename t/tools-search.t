@@ -7,6 +7,7 @@ use Encode qw( encode_utf8 );
 use MCP::Server::Context;
 use JSON::MaybeXS ();
 use Path::Tiny qw( tempdir );
+use Scalar::Util qw( blessed );
 
 use MCP::Data;
 use MCP::Data::Backend::YAML;
@@ -129,6 +130,9 @@ subtest 'record_search annotations' => sub {
   my $ann = list_tools($app)->{record_search}{annotations} // {};
   ok( $ann->{readOnlyHint}, 'readOnlyHint true' );
   ok( $ann->{openWorldHint}, 'openWorldHint true' );
+  # k17 (7)
+  ok( JSON::MaybeXS::is_bool( $ann->{idempotentHint} ), 'idempotentHint is a JSON boolean' );
+  ok( $ann->{idempotentHint}, 'idempotentHint true' );
 };
 
 subtest 'index follows create, update, delete' => sub {
@@ -188,6 +192,12 @@ subtest 'limit and searchability' => sub {
 
   my $all = call_ok($app, record_search => { type => 'notiz', text => 'obst' }, 'record_search without limit');
   is( scalar @{ $all->{records} // [] }, 10, '12 records, default limit 10' );
+
+  # k17 (4), (5): a valid limit takes effect; 100 is the largest allowed.
+  my $one = call_ok($app, record_search => { type => 'notiz', text => 'obst', limit => 1 }, 'limit 1');
+  is( scalar @{ $one->{records} // [] }, 1, 'limit 1: one record' );
+  my $max = call_ok($app, record_search => { type => 'notiz', text => 'obst', limit => 100 }, 'limit 100');
+  is( scalar @{ $max->{records} // [] }, 12, 'limit 100: all 12 records' );
 
   my $err = call_error($app, record_search => { type => 'notiz', text => 'obst', limit => 101 }, 'invalid_filter', 'limit 101');
   ok( ( grep { ( $_->{field} // '' ) eq 'limit' } @{ $err->{details} // [] } ), 'details name limit' );
@@ -260,7 +270,8 @@ subtest 'record_search: bad limit' => sub {
   call_ok($app, type_define => $NOTIZ, 'type_define notiz');
   call_ok($app, record_create => { type => 'notiz', data => { title => 'Apfel' } }, 'record_create');
 
-  for my $limit ( 'x', 0 ) {
+  # k17 (8): a JSON true is no number, though Perl reads it as 1.
+  for my $limit ( 'x', 0, JSON::MaybeXS::true ) {
     my $err = call_error($app, record_search => { type => 'notiz', text => 'obst', limit => $limit },
       'invalid_filter', 'limit '.$limit);
     is_deeply( [ map { $_->{field} } @{ $err->{details} // [] } ], ['limit'], 'limit '.$limit.': details name limit' );
@@ -274,6 +285,37 @@ subtest 'record_search: bad limit' => sub {
   }, 'invalid_filter', 'bad limit and unknown filter field');
   is_deeply( [ sort map { $_->{field} } @{ $err->{details} // [] } ], [qw( colour limit )],
     'one error names both limit and the unknown field' );
+};
+
+#### A backend without the Vectors role
+
+# Does only MCP::Data::Role::Backend; every method dies, none is expected to run.
+{
+  package MCP::Data::Test::Backend::NoVectors;
+  use Moo;
+  for my $method (qw(
+    type_names load_type save_type delete_type count_records
+    create_record get_record update_record delete_record find_records
+  )) {
+    no strict 'refs';
+    *{$method} = sub { die 'backend called: '.$method."\n" };
+  }
+  with 'MCP::Data::Role::Backend';
+}
+
+# k17 (6), k23 (2), main-session decision: an embedder next to a backend that
+# cannot store vectors is refused when MCP::Data is built, not ignored.
+subtest 'embedder with a backend without the Vectors role' => sub {
+  my $backend = MCP::Data::Test::Backend::NoVectors->new;
+  ok( !$backend->does('MCP::Data::Role::Backend::Vectors'), 'the stand-in lacks the Vectors role' );
+
+  my $err = eval { MCP::Data->new(backend => $backend, embedder => fake()); 1 } ? undef : $@;
+  ok( blessed($err) && $err->isa('MCP::Data::Error'), 'new dies with an MCP::Data::Error' )
+    or diag( defined $err ? 'got: '.$err : 'new did not die' );
+  is( ( blessed($err) && $err->can('code') ? $err->code : '' ), 'invalid_argument', 'code invalid_argument' );
+
+  my $plain = eval { MCP::Data->new(backend => $backend) };
+  ok( $plain, 'without an embedder the same backend is accepted' ) or diag( 'error: '.$@ );
 };
 
 subtest 'record_create without embedder: no warnings key' => sub {

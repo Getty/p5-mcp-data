@@ -20,13 +20,15 @@ Revision history for MCP-Data
   - The MCP::Data server with nine tools: type_define, type_list, type_get
     and type_delete for data types, record_create, record_get,
     record_update, record_delete and record_query for records; failures come
-    back as tool results with an error code. A type whose stored definition
-    cannot be read gives unreadable_type; type_list and type_delete skip it
-    and name it in their warnings.
+    back as tool results with an error code. type_delete refuses a type that
+    other types refer to and names every one of them. A type whose stored
+    definition cannot be read gives unreadable_type; type_list and
+    type_delete skip it and name it in their warnings.
   - Optional embedding through a Langertha engine (MCP::Data::Embedder) and
     similarity search over the records of a type (MCP::Data::Search), kept
     current in the YAML backend's vector index. With an embedder set the
-    server adds the record_search tool, indexes records on create and update
+    server adds the record_search tool (new refuses an embedder whose
+    backend cannot store vectors), indexes records on create and update
     and removes them on delete; an index failure comes back as a warning in
     the result, never as a failed write. An engine error reaches the client
     as its first line, with every file location removed.

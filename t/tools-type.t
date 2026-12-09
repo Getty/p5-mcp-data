@@ -102,6 +102,21 @@ subtest 'type_delete' => sub {
   is_deeply( $deleted, { deleted => 'firma' }, 'firma deleted' );
 };
 
+# k23 (1), main-session decision: type_referenced names every type that refers
+# to the deleted one, not only the first found.
+subtest 'type_referenced names every referring type' => sub {
+  my ( $app ) = new_app();
+  tool_ok( $app, 'type_define', firma_definition() );
+  tool_ok( $app, 'type_define', kontakt_definition() );
+  tool_ok( $app, 'type_define', { name => 'lieferant', fields => { firma => { type => 'ref', ref_type => 'firma' } } } );
+
+  my $error = tool_error( $app, 'type_delete', { name => 'firma' }, 'type_referenced' );
+  my %types = map { ( ( $_->{field} // '' ) =~ /\A([^.]+)\./ ? ( $1 => 1 ) : () ) } @{ $error->{details} // [] };
+  is_deeply( [ sort keys %types ], [qw( kontakt lieferant )], 'details name kontakt and lieferant' )
+    or diag( explain($error) );
+  tool_ok( $app, 'type_get', { name => 'firma' }, 'firma is still there' );
+};
+
 subtest 'unknown type' => sub {
   my ( $app ) = new_app();
   tool_error( $app, 'type_get',    { name => 'gibtsnicht' }, 'unknown_type' );

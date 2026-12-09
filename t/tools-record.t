@@ -82,6 +82,44 @@ subtest 'record_create errors' => sub {
   is_deeply( detail_fields($error), ['autor'], 'details name the field' );
 };
 
+# k17 (2): a ref target whose file exists but cannot be read still exists
+# (design, "Verweise").
+subtest 'an unreadable ref target counts as existing' => sub {
+  my ( $app, undef, $dir ) = setup();
+  path( $dir, 'firma', 'kaputt.yaml' )->spew_utf8("name: [nicht zu\n  : :\n");
+  tool_error( $app, 'record_get', { type => 'firma', id => 'kaputt' }, 'unreadable_record',
+    'the target cannot be read' );
+
+  my $created = tool_ok( $app, 'record_create', { type => 'kontakt', data => { name => 'Ada', firma => 'kaputt' } },
+    'record_create with a ref to it' );
+  is( ( $created->{record} // {} )->{data}{firma}, 'kaputt', 'the ref is stored' );
+};
+
+#### A backend that must not be called
+
+# Every method of MCP::Data::Role::Backend notes its name in calls and dies.
+{
+  package MCP::Data::TestHelper::UntouchableBackend;
+  use Moo;
+  has calls => ( is => 'ro', default => sub { [] } );
+  for my $method (qw(
+    type_names load_type save_type delete_type count_records
+    create_record get_record update_record delete_record find_records
+  )) {
+    no strict 'refs';
+    *{$method} = sub { push @{ $_[0]->calls }, $method; die 'backend called: '.$method."\n" };
+  }
+  with 'MCP::Data::Role::Backend';
+}
+
+# k17 (3): an invalid id is refused before the backend sees the request.
+subtest 'record_create checks the id before the backend' => sub {
+  my $backend = MCP::Data::TestHelper::UntouchableBackend->new;
+  my ( $app ) = new_app( backend => $backend );
+  tool_error( $app, 'record_create', { type => 'kontakt', id => 'A/B', data => { name => 'x' } }, 'invalid_name' );
+  is_deeply( $backend->calls, [], 'no backend method was called' );
+};
+
 subtest 'record_get' => sub {
   my ( $app, undef, $dir ) = setup();
   my $id = tool_ok( $app, 'record_create', { type => 'kontakt', data => { name => 'Ada', tags => ['london'] } } )

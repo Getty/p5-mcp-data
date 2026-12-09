@@ -58,7 +58,8 @@ backend: tool arguments, type names and record ids, record data against its type
 
 With an L</embedder>, and a backend that also does
 L<MCP::Data::Role::Backend::Vectors>, the server adds the tool C<record_search>, a
-similarity search run by L<MCP::Data::Search>. Without either, the tool does not exist.
+similarity search run by L<MCP::Data::Search>. Without an embedder the tool does not
+exist; an embedder with a backend without that role is refused by C<new>.
 
 The protocol itself is the work of L<MCP::Server> from the L<MCP> distribution; this
 class registers the tools with it and turns every outcome into a tool result. A wrong
@@ -87,9 +88,9 @@ has embedder => (
 =attr embedder
 
 Optional. An object with C<embed($text)> and C<model>, such as
-L<MCP::Data::Embedder>. Together with a L</backend> that does L</vectors_role> it
-switches on C<record_search> and the upkeep of the vector index; with a backend
-without that role it is ignored.
+L<MCP::Data::Embedder>. It switches on C<record_search> and the upkeep of the vector
+index, and needs a L</backend> that does L</vectors_role>: with a backend without that
+role, C<new> throws an L<MCP::Data::Error> C<invalid_argument>.
 
 =cut
 
@@ -183,12 +184,24 @@ use constant {
   SEARCH_LIMIT_MAX     => 100,
 };
 
-sub _build__search {
+sub BUILD {
+  my ( $self ) = @_;
+  return unless defined $self->embedder;
+  my $reason = 'needs a backend that does '.$self->vectors_role;
+  $self->_throw( invalid_argument => 'embedder: '.$reason, [ { field => 'embedder', reason => $reason } ] )
+    unless $self->_backend_does_vectors;
+}
+
+sub _backend_does_vectors {
   my ( $self ) = @_;
   my $backend = $self->backend;
-  return unless defined $self->embedder
-    && blessed $backend && $backend->can('does') && $backend->does( $self->vectors_role );
-  return $self->search_class->new( backend => $backend, embedder => $self->embedder );
+  return blessed $backend && $backend->can('does') && $backend->does( $self->vectors_role );
+}
+
+sub _build__search {
+  my ( $self ) = @_;
+  return unless defined $self->embedder && $self->_backend_does_vectors;
+  return $self->search_class->new( backend => $self->backend, embedder => $self->embedder );
 }
 
 #### Tool table
@@ -692,14 +705,18 @@ sub _tool_type_delete {
   my $name = $self->_known_type( $args->{name} )->name;
   my $count = $self->backend->count_records($name);
   $self->_throw( type_not_empty => 'type "'.$name.'" still has '.$count.' record(s)' ) if $count;
-  my @warnings;
-  for my $other ( grep { $_ ne $name } @{ $self->backend->type_names } ) {
+  my ( @warnings, @referring, @details );
+  for my $other ( sort grep { $_ ne $name } @{ $self->backend->type_names } ) {
     my $refs   = ( $self->_load_or_warn( $other, \@warnings ) // next )->ref_fields;
     my @fields = sort grep { $refs->{$_} eq $name } keys %$refs;
-    $self->_throw( type_referenced => 'type "'.$other.'" refers to type "'.$name.'"',
-      [ map { { field => $other.'.'.$_, reason => 'ref_type is "'.$name.'"' } } @fields ] )
-      if @fields;
+    next unless @fields;
+    push @referring, $other;
+    push @details, map { { field => $other.'.'.$_, reason => 'ref_type is "'.$name.'"' } } @fields;
   }
+  $self->_throw( type_referenced =>
+    ( @referring > 1 ? 'types ' : 'type ' ).join( ', ', map { '"'.$_.'"' } @referring )
+      .( @referring > 1 ? ' refer' : ' refers' ).' to type "'.$name.'"',
+    \@details ) if @referring;
   $self->backend->delete_type($name);
   my $result = { deleted => $name };
   $result->{warnings} = \@warnings if @warnings;
@@ -976,7 +993,7 @@ definition cannot be read.
 Argument: C<name> (text, required). Deletes a type, but only one without records
 (C<type_not_empty> otherwise) that no other type refers to with C<ref_type>
 (C<type_referenced> otherwise, with a detail C<< { field => "other_type.field", reason } >>
-for each such field of the first referring type found).
+for each such field of every referring type).
 
 A type whose own stored definition cannot be read is C<unreadable_type> and is not
 deleted. Another type whose definition cannot be read is skipped in the check for refs
