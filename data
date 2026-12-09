@@ -1,0 +1,26 @@
+---
+claimed_at: 2026-12-09T23:03:06Z
+claimed_by: p5-mcp-data
+class: standard
+completed: 2026-12-09T23:03:05Z
+created: 2026-12-09T22:55:51Z
+id: 26
+priority: low
+started: 2026-12-09T23:03:05Z
+status: done
+tags:
+- tests
+- tools
+title: 'Nacharbeit k19/k20: internal bleibt fatal testen, type_delete-Beschreibung'
+updated: 2026-12-09T23:03:06Z
+---
+
+Aus dem Review von k19/k20: (1) kein Test, dass _load_or_warn nur unreadable_type faengt; Mutanten 'jeder MCP::Data::Error' und 'jede Ausnahme' ueberleben. Test: Backend, dessen load_type fuer einen Typ mit einfachem die scheitert -> type_list und type_delete geben internal. (2) Werkzeugbeschreibung type_delete (lib/MCP/Data.pm:312) nennt weder warnings noch das Ueberspringen kaputter Typen. (3) Dateiname mit Zeilenumbruch wird ohne Warnung uebergangen; macOS ._0001.yaml erzeugt Warnungen.
+
+Schritt 1 parallel: test-writer (internal bleibt fatal), worker (type_delete-Beschreibung). Punkt 3 (Zeilenumbruch, ._-Dateien) bleibt offen, nur Notiz.
+
+Punkt 1+2 fertig: Test in t/tools-type.t (M1, M1b gefangen), Beschreibung type_delete. prove 493, dzil test 504 gruen. Punkt 3 bleibt als Notiz offen. Review.
+
+Review 1: bestanden (dzil test 504). Punkt 3 bleibt offen; Karte bleibt danach mit diesem Rest? -> Rest nach k25 verschoben.
+
+2026-12-09 23:03 Committed as 219ed59 (lib/MCP/Data.pm, t/tools-type.t); dzil test on a clean clone of HEAD: 504 tests, PASS. No Changes entry: the existing {{$NEXT}} line already says type_list/type_delete skip unreadable types and name them in warnings. Point 3 continues in k25.
