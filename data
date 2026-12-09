@@ -1,0 +1,27 @@
+---
+claimed_at: 2026-12-09T19:39:37Z
+claimed_by: p5-mcp-data
+class: standard
+completed: 2026-12-09T19:39:36Z
+created: 2026-12-09T18:59:04Z
+depends_on:
+- 1
+id: 3
+priority: high
+started: 2026-12-09T19:39:36Z
+status: done
+title: 'Entwurf: Datentypen und Backend-Schnittstelle'
+updated: 2026-12-09T19:39:37Z
+---
+
+needs: deine Entscheidung im Brainstorming mit der Hauptsession (Typ-Modell, Abfragesprache, Backend-API). Dann Contract-Tests fuer Backends (test-writer).
+
+Entwurf steht in docs/superpowers/specs/2026-12-09-mcp-data-design.md, vom Inhaber freigegeben (passt so) am 2026-12-09; Gegenlese-Punkte als Festlegungen der Hauptsession eingearbeitet. Bauplan: docs/superpowers/plans/2026-12-09-mcp-data.md. Vertragstests fuer Backends: k6, k7, k11. Wird mit dem Commit von Entwurf und Plan geschlossen.
+
+2026-12-09 19:35 Review (mcp-data-reviewer): BACK TO MAIN SESSION. Checked design+plan+OWNERS+.gitignore diff, cards k2,k4-k15, installed MCP 0.15 and Langertha 0.505 source. prove -lr t NOT RUN (no t/ yet: 'Cannot detect source of t'), dzil test not applicable (no dist.ini) - not a pass. Must fix in plan: (1) L368 server/discover has no result.serverInfo; serverInfo is in result._meta['io.modelcontextprotocol/serverInfo'] (Server.pm _jsonrpc_response). (2) L309/L367 _meta keys must be io.modelcontextprotocol/protocolVersion and .../clientCapabilities; bare names make MCP serve the request as legacy 2025-11-25 and the test still passes. (3) L88-92 error-code list lacks 'internal' (used L290,L315) and a code for unknown tool (L474). (4) limit errors: invalid_filter (L59,L188,L349) vs invalid_argument for record_search (L466,L477) - pick one. (5) No path to all records of a type: Filter limit default 50/max 500 (L188) but Search->sync/search-with-filter (L435-436) and type_define recheck (L302-303) need every record; add an unlimited internal mode or a backend method. (6) details shape: [{field,reason}] (L132,L292) vs type_incompatible naming ids (L303) - define shape. Builder-decidable and untested design points: see reviewer report. No secrets/personal data/home paths found in docs or cards. OWNERS covers every planned path; card deps consistent.
+
+Reviewer-Befunde 1-15 und die fehlenden Tests in den Plan eingearbeitet (Hauptsession).
+
+2026-12-09 Second review (mcp-data-reviewer): PASS. All six must-fix points resolved in plan, checked against installed MCP 0.15 source: (1) L392 serverInfo under result._meta['io.modelcontextprotocol/serverInfo'] (Server.pm _jsonrpc_response, META_SERVER_INFO). (2) L45-48 full keys io.modelcontextprotocol/protocolVersion + clientCapabilities, matches Constants.pm and Legacy.pm legacy_request; L397-400 own process for the non-JSON line is correct (Stdio.pm latches legacy). (3) L95-99 list has internal and unknown_tool; every code used in the plan is in it. (4) L103-104, L204, L371, L498, L509: limit/offset always invalid_filter. (5) L279-283 find_records($type, undef) unlimited, sorted by id; used by type_define (L281, test L375), search (L465), sync (test L478); contract test L286. (6) L101-102 details [{field,reason}] or [{id,reason}], test L337. Cards k14 and k15 name the right flow (doc-writer POD-only -> reviewer -> release-manager commit; release-manager build/test/report, no release/tag/push). Minor, non-blocking: (a) warnings shape: L461/L500-501 give warnings as plain text [$text], L463 sync warnings shape unstated, while L102 fixes {id,reason} for queries; record_search may mix both - name one shape. (b) design L306 still says find_records($type, $query) with limit/offset; plan L279-281 adds the undef/unlimited mode - design table not updated. prove -lr t NOT RUN (no t/: 'Cannot detect source of t'); dzil test not applicable (no dist.ini). Not checked: builder-level points 7-15 of the first review beyond the six, card bodies k2,k4-k13.
+
+2026-12-09 19:39 Committed: b814f4b (OWNERS, .gitignore), 3a7a914 (design spec and plan).
