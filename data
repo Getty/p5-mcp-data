@@ -1,0 +1,23 @@
+---
+claimed_at: 2026-12-09T23:41:27Z
+claimed_by: p5-mcp-data
+class: standard
+completed: 2026-12-09T23:41:26Z
+created: 2026-12-09T22:18:44Z
+id: 21
+priority: low
+started: 2026-12-09T23:33:25Z
+status: done
+tags:
+- design
+title: 'integer: JSON-Zahl 5.0 wird als 5 angenommen'
+updated: 2026-12-09T23:41:27Z
+---
+
+Aus k14: der Entwurf sagt, 5.0 ist kein integer. Als JSON-Zahl kommt 5.0 nach dem Dekodieren als 5 an und ist nicht mehr unterscheidbar; nur der Text "5.0" wird abgelehnt. Entscheidung des Maintainers: Entwurf anpassen oder Rohwert pruefen.
+
+Festlegung Hauptsession (Vorschlag, Maintainer sagte 'weitermachen'): Entwurf anpassen - eine JSON-Zahl 5.0 ist nach dem Dekodieren 5 und gilt als integer; nur der Text "5.0" wird abgelehnt. Hauptsession aendert den Entwurf, doc-writer prueft die POD in Type.pm.
+
+Entwurf angepasst (Tabelle Feldtypen, integer). POD in Type.pm (Zeile 99f.) sagt es schon richtig, kein doc-writer-Schritt noetig. Commit durch release-manager mit der naechsten Runde.
+
+2026-12-09 23:41 Committed 7611e86; dzil test on HEAD: 509 PASS
