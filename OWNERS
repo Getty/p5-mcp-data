@@ -18,3 +18,4 @@ CLAUDE.md	main
 .claude/	main
 docs/superpowers/	main
 lib/MCP/Data/Test/	mcp-data-test-writer
+LICENSE	mcp-data-release-manager
