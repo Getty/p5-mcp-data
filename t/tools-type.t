@@ -7,7 +7,9 @@ use JSON::MaybeXS qw( JSON );
 use Path::Tiny qw( path );
 use lib $FindBin::Bin.'/lib';
 
+use MCP::Data::Error;
 use MCP::Data::TestHelper qw(
+  capture_stderr
   firma_definition
   kontakt_definition
   new_app
@@ -199,6 +201,62 @@ subtest 'redefining over an unreadable record still fails' => sub {
 
   my $got = tool_ok( $app, 'type_get', { name => 'kontakt' } );
   ok( !exists $got->{type}{fields}{notiz}, 'the old definition stays' );
+};
+
+#### A backend whose load_type fails for one type
+
+# k26: only unreadable_type from load_type becomes a warning in type_list and
+# type_delete; a plain die stays internal, another domain error keeps its code.
+{
+  package MCP::Data::TestHelper::LoadFailBackend;
+  use Moo;
+  extends 'MCP::Data::Backend::YAML';
+  has fail_type => ( is => 'ro', required => 1 );
+  has fail_with => ( is => 'ro', required => 1 );
+  around load_type => sub {
+    my ( $orig, $self, $name ) = @_;
+    $self->fail_with->() if $name eq $self->fail_type;
+    return $self->$orig($name);
+  };
+}
+
+# ( $app ): firma, kontakt and boom stored; load_type of boom runs $fail_with.
+sub app_with_failing_type {
+  my ( $fail_with ) = @_;
+  my ( $setup, undef, $dir ) = new_app();
+  tool_ok( $setup, 'type_define', firma_definition() );
+  tool_ok( $setup, 'type_define', kontakt_definition() );
+  tool_ok( $setup, 'type_define', { name => 'boom', fields => { name => { type => 'string' } } } );
+  my ( $app ) = new_app( backend => MCP::Data::TestHelper::LoadFailBackend->new(
+    dir       => $dir,
+    fail_type => 'boom',
+    fail_with => $fail_with,
+  ) );
+  return $app;
+}
+
+subtest 'a plain die from load_type stays internal in type_list and type_delete' => sub {
+  my $app = app_with_failing_type( sub { die "disk on fire at /x/Y.pm line 3.\n" } );
+
+  for my $call ( [ 'type_list', {} ], [ 'type_delete', { name => 'kontakt' } ] ) {
+    my ( $tool, $args ) = @$call;
+    my ( $stderr, $error ) = capture_stderr( sub {
+      tool_error( $app, $tool, $args, 'internal', $tool.' fails with internal' );
+    } );
+    unlike( $error->{message} // '', qr{/}, $tool.': the message holds no path' );
+    like( $stderr, qr{disk on fire at /x/Y\.pm line 3}, $tool.': stderr holds the full text' );
+  }
+  tool_ok( $app, 'type_get', { name => 'kontakt' }, 'kontakt was not deleted' );
+};
+
+subtest 'another domain error from load_type keeps its code in type_list and type_delete' => sub {
+  my $app = app_with_failing_type( sub {
+    MCP::Data::Error->throw( code => 'invalid_name', message => 'boom is no name' );
+  } );
+
+  tool_error( $app, 'type_list', {}, 'invalid_name', 'type_list fails with invalid_name' );
+  tool_error( $app, 'type_delete', { name => 'kontakt' }, 'invalid_name', 'type_delete fails with invalid_name' );
+  tool_ok( $app, 'type_get', { name => 'kontakt' }, 'kontakt was not deleted' );
 };
 
 subtest 'ref_type to a type that does not exist yet' => sub {

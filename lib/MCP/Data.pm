@@ -309,7 +309,11 @@ sub _type_tool_specs {
     },
     {
       name        => 'type_delete',
-      description => 'Delete a data type. Only a type without records that no other type refers to with ref_type.',
+      description => join( ' ',
+        'Delete a data type. Only a type without records that no other type refers to with ref_type.',
+        'Another type whose stored definition cannot be read is skipped in that check and named in warnings',
+        '(present only then).',
+      ),
       annotations => $self->_annotations( destructiveHint => 1 ),
       method      => '_tool_type_delete',
       parameters  => [$name_param],
