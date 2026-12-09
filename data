@@ -1,0 +1,30 @@
+---
+claimed_at: 2026-12-09T22:56:51Z
+claimed_by: p5-mcp-data
+class: standard
+completed: 2026-12-09T22:56:51Z
+created: 2026-12-09T22:18:44Z
+id: 20
+priority: medium
+started: 2026-12-09T22:56:51Z
+status: done
+tags:
+- bug
+- yaml
+title: Datensatzdatei mit ungueltigem Namen wird stumm uebersprungen
+updated: 2026-12-09T22:56:51Z
+---
+
+Aus k14: eine Datei wie Ada.yaml (verletzt die Id-Regel) wird ohne Warnung uebersprungen; der Entwurf nennt unlesbare Dateien in warnings.
+
+Festlegung Hauptsession: eine Datei mit ungueltigem Id-Namen (Ada.yaml) erscheint in den warnings von find_records/record_query als { id => 'Ada', reason => 'file name is not a valid record id' }; kein Pfad. Schritt 1: test-writer.
+
+Schritt 1 fertig (Tests rot). Warn-Ids wie 'Ada' sind keine gueltigen Ids, record_get gibt dafuer invalid_name: in Ordnung. Schritt 2: worker.
+
+Schritt 2 fertig: prove 489, dzil test 500 gruen. Schritt 3: doc-writer (POD).
+
+Schritt 3 fertig: POD in YAML.pm, Role/Backend.pm, Error.pm, Data.pm, README. Review.
+
+Review 1: bestanden (isoliert dzil test 486 gruen; 15 von 17 Mutanten gefangen). Nacharbeit in eigener Karte.
+
+2026-12-09 22:56 Committed in 34a62fb together with k19; HEAD dzil test 486 green.
