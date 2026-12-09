@@ -1,0 +1,89 @@
+#!/usr/bin/env perl
+# PODNAME: mcp-data
+# ABSTRACT: Run the MCP::Data server over stdio on a YAML data directory
+
+use strict;
+use warnings;
+use Getopt::Long qw( GetOptions );
+use MCP::Data;
+use MCP::Data::Backend::YAML;
+use MCP::Data::Embedder;
+
+our $VERSION = '0.001';
+
+# stdout belongs to the protocol (docs/research/mcp-spec.md §1.6): every
+# message of this program goes to stderr, only --help and --version print to
+# stdout, and they never start a session.
+
+my $USAGE = <<'USAGE';
+Usage: mcp-data --dir DIR [options]
+
+  --dir DIR                 data directory, created if missing (required)
+  --embedding-engine NAME   Langertha engine for record_search, e.g. OpenAI, Ollama
+  --embedding-model MODEL   embedding model for the engine
+  --embedding-url URL       endpoint of the engine
+  --help                    show this help
+  --version                 show the version
+USAGE
+
+sub usage_error {
+  my ( $message ) = @_;
+  print STDERR 'mcp-data: '.$message."\n" if defined $message;
+  print STDERR $USAGE;
+  exit 2;
+}
+
+my %opt;
+GetOptions(
+  \%opt,
+  'dir=s',
+  'embedding-engine=s',
+  'embedding-model=s',
+  'embedding-url=s',
+  'help',
+  'version',
+) or usage_error();
+
+if ( $opt{help} ) {
+  print $USAGE;
+  exit 0;
+}
+
+if ( $opt{version} ) {
+  print 'mcp-data '.MCP::Data->VERSION."\n";
+  exit 0;
+}
+
+usage_error('unexpected argument: '.join(' ', @ARGV)) if @ARGV;
+usage_error('--dir is required') unless defined $opt{dir} && length $opt{dir};
+
+my $embedder;
+if ( defined $opt{'embedding-engine'} ) {
+  # Langertha is loaded only here, when an embedding is configured.
+  $embedder = eval {
+    MCP::Data::Embedder->from_options(
+      engine => $opt{'embedding-engine'},
+      model  => $opt{'embedding-model'},
+      url    => $opt{'embedding-url'},
+    );
+  };
+  usage_error('--embedding-engine: '.$@) unless $embedder;
+}
+elsif ( defined $opt{'embedding-model'} || defined $opt{'embedding-url'} ) {
+  usage_error('--embedding-model and --embedding-url need --embedding-engine');
+}
+
+my $backend = eval { MCP::Data::Backend::YAML->new( dir => $opt{dir} ) };
+unless ($backend) {
+  print STDERR 'mcp-data: cannot use --dir '.$opt{dir}.': '.$@;
+  exit 1;
+}
+
+my $server = MCP::Data->new(
+  backend => $backend,
+  $embedder ? ( embedder => $embedder ) : (),
+)->server;
+$server->log->handle( \*STDERR );
+$server->to_stdio;
+
+exit 0;

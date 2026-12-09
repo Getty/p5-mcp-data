@@ -20,3 +20,6 @@ Revision history for MCP-Data
   - Optional embedding through a Langertha engine (MCP::Data::Embedder) and
     similarity search over the records of a type (MCP::Data::Search), kept
     current in the YAML backend's vector index.
+  - The mcp-data command runs the server over stdio on a YAML data
+    directory (--dir); --embedding-engine, --embedding-model and
+    --embedding-url set up the embedder.

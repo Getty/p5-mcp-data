@@ -10,3 +10,7 @@ requires 'Test::More';
 requires 'YAML::PP';
 
 recommends 'Langertha', '0.505';
+
+on test => sub {
+  requires 'IPC::Run';
+};
