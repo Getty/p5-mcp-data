@@ -1,0 +1,27 @@
+---
+claimed_at: 2026-12-09T21:59:40Z
+claimed_by: p5-mcp-data
+class: standard
+completed: 2026-12-09T21:59:40Z
+created: 2026-12-09T19:32:12Z
+depends_on:
+- 4
+id: 5
+priority: high
+started: 2026-12-09T21:59:40Z
+status: done
+title: Filter, Sortierung, Seitenschnitt (MCP::Data::Filter)
+updated: 2026-12-09T21:59:40Z
+---
+
+Plan: docs/superpowers/plans/2026-12-09-mcp-data.md, Task 3. Filter gegen den Typ pruefen und auf Datensaetze anwenden; limit/offset streng. Entwurf: docs/superpowers/specs/2026-12-09-mcp-data-design.md. Ablauf: Tests (mcp-data-test-writer) -> Code (mcp-data-worker) -> mcp-data-reviewer -> Commit (mcp-data-release-manager). Agenten mit model opus. Check: prove -lr t und dzil test.
+
+Schritt: Tests vorab bei mcp-data-test-writer (parallel geschrieben nach den Interfaces im Plan).
+
+Review 1: zurueck. offset ueberlaeuft (Inf/1e+20); Tests fehlen fuer limit "50", unbekannte Schluessel im sort-Eintrag, leere in-Liste, contains auf boolean/ref/date.
+
+Review 2: zurueck (nur Tests): contains auf boolean/date wird vom Wertcheck abgelehnt, nicht vom Operatorcheck; Test mit gueltigen Werten und Grund 'operator'. limit-"50"-als-Zahl-Check kann nicht scheitern. Filter.pm unveraendert gut. Naechste Rueckgabe -> Inhaber fragen.
+
+Review 3: bestanden (isoliert dzil test gruen, 361 Tests).
+
+2026-12-09 21:59 Committed b21984d (Add query filters, sort and paging (k5)); dzil test on isolated HEAD 072b36f green, 384 tests.
