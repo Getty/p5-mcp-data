@@ -28,23 +28,6 @@
       "Read(~/.aws/**)",
       "Read(~/.netrc)",
       "Read(~/.npmrc)"
-    ],
-    "ask": [
-      "Bash(rm -*)",
-      "Bash(/bin/rm *)",
-      "Bash(bash -c *)",
-      "Bash(sh -c *)",
-      "Bash(find * -delete*)",
-      "Bash(git push *)",
-      "Bash(git * push *)",
-      "Bash(git reset --hard*)",
-      "Bash(git clean *)",
-      "Bash(sudo *)",
-      "Bash(npm publish*)",
-      "Bash(sh)",
-      "Bash(bash)",
-      "Bash(dzil release*)",
-      "Bash(cpan-upload *)"
     ]
   }
 }
