@@ -2,3 +2,6 @@ Revision history for MCP-Data
 
 {{$NEXT}}
   - First release: the MCP::Data distribution skeleton.
+  - Data type definitions (MCP::Data::Type) with string, integer, number,
+    boolean, date, list and ref fields; records are checked and normalized
+    against their type, failures raise MCP::Data::Error with a code.
