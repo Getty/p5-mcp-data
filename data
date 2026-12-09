@@ -1,0 +1,25 @@
+---
+claimed_at: 2026-12-09T23:41:25Z
+claimed_by: p5-mcp-data
+class: standard
+completed: 2026-12-09T23:41:24Z
+created: 2026-12-09T21:58:05Z
+id: 16
+priority: low
+started: 2026-12-09T23:33:24Z
+status: done
+tags:
+- backend
+title: 'YAML-Backend: falscher Grund bei unlesbarer Datei'
+updated: 2026-12-09T23:41:25Z
+---
+
+Gefunden im Review von k6 (Runde 2): _read_yaml in lib/MCP/Data/Backend/YAML.pm meldet jedes Scheitern von slurp_raw als 'is not valid UTF-8', auch bei fehlenden Leserechten. Fehlercode stimmt (internal bzw. unreadable_record), nur der Grund ist falsch. Dazu fehlt ein Test fuer eine Datei ohne Leserechte.
+
+Festlegung Hauptsession: Grund nach Ursache (fehlende Leserechte -> 'cannot be read', ungueltiges UTF-8 bleibt), nie ein Pfad. Zusammen mit k25 Punkt 4 (YAML.pm): Dateiname mit Zeilenumbruch -> Warnung wie andere falsche Namen; Dateien, die mit '.' beginnen (auch macOS ._0001.yaml), still uebergehen.
+
+Worker + Tests fertig (YAML.pm, t/backend-yaml-files.t; Teil k25.4 mit drin). Review isoliert.
+
+Review: bestanden (isoliert dzil test 509). Commit mit k25 Punkt 4.
+
+2026-12-09 23:41 Committed 1c4fc0f (with k25 point 4); dzil test on HEAD 7611e86: 509 PASS
