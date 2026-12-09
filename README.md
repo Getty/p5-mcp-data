@@ -70,7 +70,7 @@ form; where it goes depends on the client:
 | Tool | Does |
 |---|---|
 | `type_define` | create a type, or replace its definition if all its records still fit |
-| `type_list` | names, descriptions and record counts of all types |
+| `type_list` | names, descriptions and record counts of all types; a type whose stored definition cannot be read is named in `warnings` |
 | `type_get` | the definition of one type |
 | `type_delete` | delete a type that has no records and that no other type refers to |
 | `record_create` | store a record, with a given id or the next free number |

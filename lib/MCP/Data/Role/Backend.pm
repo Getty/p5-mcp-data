@@ -68,6 +68,7 @@ stored data is wrong, are L<MCP::Data::Error> objects with these codes:
   unknown_type        the type does not exist
   unknown_record      the record does not exist (update, delete)
   record_exists       create_record with an id that is taken
+  unreadable_type     a stored type definition cannot be read
   unreadable_record   a stored record cannot be read
 
 L<MCP::Data> passes a domain error's message on to the AI client, so it names no file
@@ -122,7 +123,11 @@ Returns the names of all types, sorted.
   my $type = $backend->load_type('kontakt');
 
 Returns the L<MCP::Data::Type> stored under this name, or undef if there is none; an
-unknown type is not an error here. Throws C<invalid_name> for a bad name.
+unknown type is not an error here. Throws C<invalid_name> for a bad name, and
+C<unreadable_type> when the stored definition cannot be read or is no valid definition
+of this type. L<MCP::Data> skips a type that throws C<unreadable_type> where it walks
+every type (C<type_list>, the ref check of C<type_delete>) and names it in their
+C<warnings>; any other exception from here still makes those tools fail.
 
 =method save_type
 
@@ -187,7 +192,11 @@ of matches before the cut (see L<MCP::Data::Filter> for the rules). Without one,
 every record of the type sorted by id, with no limit.
 
 Records the backend cannot read or that do not fit the type are skipped and listed in
-C<warnings> as C<< { id => ..., reason => ... } >>; they are no error. Throws
-C<unknown_type>.
+C<warnings> as C<< { id => ..., reason => ... } >>; they are no error. A stored item
+that is no record because its name is no valid record id can be listed there too, with
+that name as C<id>, as L<MCP::Data::Backend::YAML> does for a file C<Ada.yaml>.
+L<MCP::Data> passes all warnings on from C<record_query> and C<record_search>; when
+C<type_define> checks the stored records, it ignores a warning whose C<id> is no valid
+record id. Throws C<unknown_type>.
 
 =cut

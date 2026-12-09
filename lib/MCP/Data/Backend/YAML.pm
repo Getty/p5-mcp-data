@@ -51,9 +51,12 @@ L<MCP::Data::Filter> in Perl; a similarity search compares vectors in plain Perl
 
 A directory is a type when its name is a valid type name and it holds a C<_type.yaml>.
 In a type directory, a file is a record when it is named C<< <id>.yaml >> and C<< <id> >>
-is a valid record id. Everything else in there (notes, backups, files with other names)
-is passed over without a warning. The names C<_type.yaml> and C<_index.yaml> are
-reserved; no record id can take them, since ids never start with C<_>.
+is a valid record id. A file named C<< <name>.yaml >> whose C<< <name> >> is no valid
+record id (C<Ada.yaml>) is no record either, but C<find_records> names it in its
+warnings, see L</Editing files by hand>. Everything else in there (notes, backups, files
+that do not end in C<.yaml>, subdirectories) is passed over without a warning. The
+names C<_type.yaml> and C<_index.yaml> are reserved; no record id can take them, since
+ids never start with C<_>.
 
 A type file holds the definition as L<MCP::Data::Type/to_definition> writes it:
 
@@ -127,7 +130,12 @@ text.
 
 Name a new record file after the id rule, C<^[a-z0-9][a-z0-9_-]{0,63}$> plus C<.yaml>:
 lower case letters, digits, C<_> and C<->, starting with a letter or digit. A file such as
-C<Ada.yaml> or C<my notes.yaml> is not a record and is silently left out.
+C<Ada.yaml> or C<my notes.yaml> is not a record: it is not counted, and C<record_query>
+and C<record_search> name it in C<warnings> as
+C<< { "id": "Ada", "reason": "file name is not a valid record id" } >>. That C<id> is the
+file name without C<.yaml>, not a record id, so C<record_get> refuses it with
+C<invalid_name>. Such a file does not stop C<type_define> from replacing the type's
+definition.
 
 =item *
 
@@ -138,8 +146,13 @@ it in C<warnings> with the reason.
 =item *
 
 The C<name> in C<_type.yaml> must equal the directory name. A C<_type.yaml> that cannot
-be read or is no valid definition makes every call that loads that type fail with
-C<internal>; C<type_list> loads every type, so it fails too until the file is fixed.
+be read, is no valid definition or names another type makes C<load_type> throw
+C<unreadable_type>. Every tool that names that type then fails with C<unreadable_type>:
+C<type_get>, C<type_define>, C<type_delete>, the record tools, and C<record_create> or
+C<record_update> setting a ref field whose C<ref_type> it is. C<type_list> leaves the type
+out and names it in C<warnings>; C<type_delete> of another type does the same and does
+not see the refs of the broken type. Since C<type_define> and C<type_delete> refuse the
+type too, fix or remove the file by hand.
 
 =back
 
@@ -242,14 +255,25 @@ sub _record_file {
   return $dir->child( $id.'.yaml' );
 }
 
-# Ids of the record files in a type directory, sorted as text; anything else in
-# there (_type.yaml, _index.yaml, notes, backups, temporary files) is passed over.
+# The *.yaml files of a type directory, as ( \@ids, \@misnamed ), each sorted as
+# text: @ids are record ids, @misnamed the names before .yaml that are no valid
+# id. _type.yaml, _index.yaml, other files (notes, backups, temporary files) and
+# directories are passed over.
+sub _scan_records {
+  my ( $self, $dir ) = @_;
+  my ( @ids, @misnamed );
+  for my $file ( grep { -f $_ } $dir->children ) {
+    my ( $id ) = $file->basename =~ /\A(.+)\.yaml\z/ or next;
+    next if $id eq '_type' || $id eq '_index';
+    push @{ $self->type_class->valid_id($id) ? \@ids : \@misnamed }, $id;
+  }
+  return ( [ sort @ids ], [ sort @misnamed ] );
+}
+
 sub _record_ids {
   my ( $self, $dir ) = @_;
-  my @ids = grep { $self->type_class->valid_id($_) }
-    map { $_->basename =~ /\A(.+)\.yaml\z/ ? $1 : () }
-    grep { -f $_ } $dir->children;
-  return [ sort @ids ];
+  my ( $ids ) = $self->_scan_records($dir);
+  return $ids;
 }
 
 #### Files
@@ -310,15 +334,15 @@ sub load_type {
   my $file = $self->_type_dir($name)->child('_type.yaml');
   return undef unless -f $file; ## no critic (ProhibitExplicitReturnUndef) -- callers expect undef in list context too
   my ( $def, $reason ) = $self->_read_yaml($file);
-  $self->_throw( internal => 'definition of type "'.$name.'" '.$reason ) if defined $reason;
-  # A broken stored definition is the server's fault, not the client's: no
+  $self->_throw( unreadable_type => 'definition of type "'.$name.'" '.$reason ) if defined $reason;
+  # A broken stored definition is a broken file, not a wrong request: no
   # invalid_type or invalid_name reaches the client from here.
   my $type = eval { $self->type_class->from_definition($def) };
   if ( my $err = $@ ) {
     croak $err unless blessed $err && $err->isa( $self->error_class );
-    $self->_throw( internal => 'definition of type "'.$name.'" is not a valid type definition: '.$err->message );
+    $self->_throw( unreadable_type => 'definition of type "'.$name.'" is not a valid type definition: '.$err->message );
   }
-  $self->_throw( internal => 'definition of type "'.$name.'" names the type '.$self->_show( $type->name ) )
+  $self->_throw( unreadable_type => 'definition of type "'.$name.'" names the type '.$self->_show( $type->name ) )
     unless $type->name eq $name;
   return $type;
 }
@@ -408,8 +432,9 @@ sub find_records {
     unless blessed $type && $type->isa( $self->type_class );
   my $dir = $self->_known_type_dir( $type->name );
 
+  my ( $ids, $misnamed ) = $self->_scan_records($dir);
   my ( @records, @warnings );
-  for my $id ( @{ $self->_record_ids($dir) } ) {
+  for my $id (@$ids) {
     my $data = eval { $type->check_record( $self->_read_record( $dir->child( $id.'.yaml' ), $id ) ) };
     if ( my $err = $@ ) {
       croak $err unless blessed $err && $err->isa( $self->error_class );
@@ -418,6 +443,7 @@ sub find_records {
     }
     push @records, { id => $id, data => $data };
   }
+  push @warnings, map { { id => $_, reason => 'file name is not a valid record id' } } @$misnamed;
 
   my ( $page, $total ) = $filter ? $filter->apply( \@records ) : ( \@records, scalar @records );
   return {

@@ -96,6 +96,25 @@ subtest 'a broken file is a warning, the rest are records' => sub {
   ok( length( ( $result->{warnings}[0] // {} )->{reason} // '' ), 'warning has a reason' );
 };
 
+# k20: a .yaml file named after no valid record id is no longer left out silently.
+subtest 'a file with an invalid id as name is a warning' => sub {
+  my ( $app, undef, $dir ) = setup();
+  path( $dir, 'kontakt', 'Ada.yaml' )->spew_utf8("name: Ada\n");
+  path( $dir, 'kontakt', 'x y.yaml' )->spew_utf8("name: X Y\n");
+
+  my $result = tool_ok( $app, 'record_query', { type => 'kontakt' } );
+  is_deeply( ids($result), [qw( 0001 0002 0003 0004 0005 )], 'all valid records, by id' );
+  is( $result->{total}, 5, 'the misnamed files do not count' );
+  is_deeply(
+    [ sort { ( $a->{id} // '' ) cmp( $b->{id} // '' ) } @{ $result->{warnings} // [] } ],
+    [
+      { id => 'Ada', reason => 'file name is not a valid record id' },
+      { id => 'x y', reason => 'file name is not a valid record id' },
+    ],
+    'record_query passes the warnings on',
+  ) or diag( explain( $result->{warnings} ) );
+};
+
 subtest 'tools/list names nine tools with their annotations' => sub {
   my ( $app ) = new_app();
   my $tools = tools_by_name($app);

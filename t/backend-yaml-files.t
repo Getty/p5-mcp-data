@@ -98,7 +98,9 @@ subtest 'values are normalized before they are written' => sub {
   is( $backend->count_records('kontakt'), 1, 'the rejected record is not written' );
 };
 
-subtest 'a broken _type.yaml throws internal, naming the type, not the path' => sub {
+# k19: a broken stored definition is a domain error of its own, as a broken
+# record file is unreadable_record; type_list turns it into a warning.
+subtest 'a broken _type.yaml throws unreadable_type, naming the type, not the path' => sub {
   my %broken = (
     'unreadable YAML'         => "name: [nicht zu\n  : :\n",
     'fields: 5'               => "name: kontakt\nfields: 5\n",
@@ -110,12 +112,58 @@ subtest 'a broken _type.yaml throws internal, naming the type, not the path' => 
     my $ok  = eval { $backend->load_type('kontakt'); 1 };
     my $err = $@;
     my $is_error = !$ok && blessed($err) && $err->isa('MCP::Data::Error');
-    is( $is_error ? $err->code : undef, 'internal', $case.': load_type throws internal' )
+    is( $is_error ? $err->code : undef, 'unreadable_type', $case.': load_type throws unreadable_type' )
       or diag( $ok ? 'no exception' : 'exception: '.$err );
     my $message = $is_error ? $err->message : '';
     like( $message, qr/kontakt/, $case.': the message names kontakt' );
     unlike( $message, qr{/}, $case.': the message holds no path' );
   }
+};
+
+# k19: one broken type does not hide the others.
+subtest 'a broken _type.yaml next to a good type' => sub {
+  my ( $backend, $dir, $parent ) = fresh();
+  $dir->child( 'kaputt', '_type.yaml' )->touchpath->spew_utf8("name: [nicht zu\n  : :\n");
+  $dir->child( 'falsch', '_type.yaml' )->touchpath->spew_utf8("name: falsch\nfields: 5\n");
+
+  my $names = eval { $backend->type_names };
+  is_deeply( $names, [ qw( falsch kaputt kontakt ) ], 'type_names still names the broken types' ) or diag($@);
+  my $type = eval { $backend->load_type('kontakt') };
+  ok( blessed($type) && $type->isa('MCP::Data::Type'), 'the good type still loads' ) or diag($@);
+  is( error_code( sub { $backend->load_type($_) } ), 'unreadable_type', 'load_type of '.$_.' throws unreadable_type' )
+    for qw( kaputt falsch );
+};
+
+# k20: a .yaml file whose name is no valid record id is named in the warnings;
+# the reserved files and files of other kinds are passed over silently.
+subtest 'a record file with an invalid id as name is a warning' => sub {
+  my ( $backend, $dir, $parent ) = fresh();
+  $backend->create_record( 'kontakt', undef, { name => 'Eins' } );
+  $backend->create_record( 'kontakt', undef, { name => 'Zwei' } );
+
+  my $type_dir = $dir->child('kontakt');
+  $type_dir->child('Ada.yaml')->spew_utf8("name: Ada\n");
+  $type_dir->child('x y.yaml')->spew_utf8("name: X Y\n");
+  $type_dir->child('_index.yaml')->spew_utf8("dimensions: 3\nmodel: fake\nrecords: {}\n");
+  $type_dir->child('notiz.txt')->spew("nur eine Notiz\n");
+  $type_dir->child('0001.yaml~')->spew_utf8("name: Sicherung\n");
+  $type_dir->child('0001.yaml.bak')->spew_utf8("name: Sicherung\n");
+  $type_dir->child('ordner.yaml')->mkpath;
+
+  my $found = eval { $backend->find_records( kontakt(), undef ) };
+  diag($@) unless $found;
+  $found //= {};
+  is_deeply( [ map { $_->{id} } @{ $found->{records} // [] } ], [ qw( 0001 0002 ) ], 'the good records come' );
+  is( $found->{total}, 2, 'total counts only the good records' );
+  is_deeply(
+    [ sort { $a->{id} cmp $b->{id} } @{ $found->{warnings} // [] } ],
+    [
+      { id => 'Ada', reason => 'file name is not a valid record id' },
+      { id => 'x y', reason => 'file name is not a valid record id' },
+    ],
+    'Ada.yaml and "x y.yaml" are warnings; _type.yaml, _index.yaml, other files and directories are not',
+  ) or diag( explain( $found->{warnings} ) );
+  is( eval { $backend->count_records('kontakt') }, 2, 'count_records still counts only the good records' );
 };
 
 subtest 'foreign things in the data directory are passed over' => sub {

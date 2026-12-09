@@ -4,6 +4,7 @@ use Test::More;
 
 use FindBin;
 use JSON::MaybeXS qw( JSON );
+use Path::Tiny qw( path );
 use lib $FindBin::Bin.'/lib';
 
 use MCP::Data::TestHelper qw(
@@ -103,6 +104,101 @@ subtest 'unknown type' => sub {
   my ( $app ) = new_app();
   tool_error( $app, 'type_get',    { name => 'gibtsnicht' }, 'unknown_type' );
   tool_error( $app, 'type_delete', { name => 'gibtsnicht' }, 'unknown_type' );
+};
+
+# k19: a type whose _type.yaml cannot be read (broken YAML, or YAML that is no
+# valid definition) is a warning in type_list; the other types are listed.
+subtest 'type_list with a broken _type.yaml next to good types' => sub {
+  my ( $app, undef, $dir ) = new_app();
+  tool_ok( $app, 'type_define', firma_definition() );
+  tool_ok( $app, 'type_define', kontakt_definition() );
+  path( $dir, 'kaputt', '_type.yaml' )->touchpath->spew_utf8("name: [nicht zu\n  : :\n");
+  path( $dir, 'falsch', '_type.yaml' )->touchpath->spew_utf8("name: falsch\nfields: 5\n");
+
+  my $list = tool_ok( $app, 'type_list', {}, 'type_list is no error' );
+  is_deeply( [ map { $_->{name} } @{ $list->{types} // [] } ], [ qw( firma kontakt ) ], 'the good types are listed' );
+  my @warnings = sort { ( $a->{id} // '' ) cmp( $b->{id} // '' ) } @{ $list->{warnings} // [] };
+  is_deeply( [ map { $_->{id} } @warnings ], [ qw( falsch kaputt ) ], 'warnings name the broken types by id' )
+    or diag( explain( $list->{warnings} ) );
+  for my $warning (@warnings) {
+    is_deeply( [ sort keys %$warning ], [ qw( id reason ) ], $warning->{id}.': warning is { id, reason }' );
+    ok( length( $warning->{reason} // '' ), $warning->{id}.': warning has a reason' );
+    unlike( $warning->{reason} // '', qr{/}, $warning->{id}.': the reason holds no path' );
+  }
+
+  my $error = tool_error( $app, 'type_get', { name => 'kaputt' }, 'unreadable_type', 'type_get of the broken type' );
+  like( $error->{message} // '', qr/kaputt/, 'the message names the type' );
+  unlike( $error->{message} // '', qr{/}, 'the message holds no path' );
+};
+
+subtest 'type_list without broken types has no warnings' => sub {
+  my ( $app ) = new_app();
+  tool_ok( $app, 'type_define', firma_definition() );
+  my $list = tool_ok( $app, 'type_list', {} );
+  is_deeply( $list->{warnings}, [], 'warnings is an empty list' );
+};
+
+# k19: type_delete skips a broken _type.yaml in its reference check and names
+# it as a warning; a reference from a good type still blocks the delete.
+subtest 'type_delete of an unreferenced type with a broken _type.yaml present' => sub {
+  my ( $app, undef, $dir ) = new_app();
+  tool_ok( $app, 'type_define', firma_definition() );
+  tool_ok( $app, 'type_define', kontakt_definition() );
+  path( $dir, 'kaputt', '_type.yaml' )->touchpath->spew_utf8("name: [nicht zu\n  : :\n");
+
+  my $deleted = tool_ok( $app, 'type_delete', { name => 'kontakt' }, 'type_delete is no error' );
+  is( $deleted->{deleted}, 'kontakt', 'deleted names the type' );
+  is_deeply( [ map { $_->{id} } @{ $deleted->{warnings} // [] } ], ['kaputt'], 'warnings name the broken type by id' )
+    or diag( explain($deleted) );
+  for my $warning ( @{ $deleted->{warnings} // [] } ) {
+    is_deeply( [ sort keys %$warning ], [ qw( id reason ) ], 'warning is { id, reason }' );
+    ok( length( $warning->{reason} // '' ), 'warning has a reason' );
+    unlike( $warning->{reason} // '', qr{/}, 'the reason holds no path' );
+  }
+  tool_error( $app, 'type_get', { name => 'kontakt' }, 'unknown_type', 'the deleted type is gone' );
+};
+
+subtest 'type_delete of a referenced type with a broken _type.yaml present' => sub {
+  my ( $app, undef, $dir ) = new_app();
+  tool_ok( $app, 'type_define', firma_definition() );
+  tool_ok( $app, 'type_define', kontakt_definition() );
+  path( $dir, 'kaputt', '_type.yaml' )->touchpath->spew_utf8("name: [nicht zu\n  : :\n");
+
+  tool_error( $app, 'type_delete', { name => 'firma' }, 'type_referenced', 'kontakt still refers to firma' );
+  tool_ok( $app, 'type_get', { name => 'firma' }, 'firma is still there' );
+};
+
+# k20: a file whose name is no valid record id (Ada.yaml) is a warning in
+# find_records, but no record that fails to fit: redefining the type succeeds.
+# An unreadable record with a valid id still blocks it.
+subtest 'redefining over a misnamed file next to fitting records' => sub {
+  my ( $app, $backend, $dir ) = new_app();
+  tool_ok( $app, 'type_define', kontakt_definition() );
+  $backend->create_record( 'kontakt', undef, { name => 'Charles' } );
+  path( $dir, 'kontakt', 'Ada.yaml' )->spew_utf8("name: Ada\n");
+
+  my $wider = kontakt_definition();
+  $wider->{fields}{notiz} = { type => 'string' };
+  tool_ok( $app, 'type_define', $wider, 'type_define is no error' );
+
+  my $got = tool_ok( $app, 'type_get', { name => 'kontakt' } );
+  is( $got->{type}{fields}{notiz}{type} // '', 'string', 'the new definition is stored' );
+};
+
+subtest 'redefining over an unreadable record still fails' => sub {
+  my ( $app, $backend, $dir ) = new_app();
+  tool_ok( $app, 'type_define', kontakt_definition() );
+  $backend->create_record( 'kontakt', undef, { name => 'Charles' } );
+  path( $dir, 'kontakt', 'Ada.yaml' )->spew_utf8("name: Ada\n");
+  path( $dir, 'kontakt', '0003.yaml' )->spew_utf8("name: [nicht zu\n  : :\n");
+
+  my $wider = kontakt_definition();
+  $wider->{fields}{notiz} = { type => 'string' };
+  my $error = tool_error( $app, 'type_define', $wider, 'type_incompatible' );
+  is_deeply( [ map { $_->{id} } @{ $error->{details} // [] } ], ['0003'], 'details name only the unreadable record' );
+
+  my $got = tool_ok( $app, 'type_get', { name => 'kontakt' } );
+  ok( !exists $got->{type}{fields}{notiz}, 'the old definition stays' );
 };
 
 subtest 'ref_type to a type that does not exist yet' => sub {

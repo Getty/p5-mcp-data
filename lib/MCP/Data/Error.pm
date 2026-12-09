@@ -79,6 +79,10 @@ The named type or record does not exist.
 
 A record with the given id exists already.
 
+=item C<unreadable_type>
+
+A stored type definition cannot be read or is no valid definition of its type.
+
 =item C<unreadable_record>
 
 A record file cannot be read or does not fit its type.
@@ -89,8 +93,9 @@ The embedding engine failed, or the type names no fields to embed.
 
 =item C<internal>
 
-Something is broken on the server side, for example a stored type definition that is no
-longer valid.
+Something is broken on the server side, such as a full disk or a bug. No module of this
+distribution throws it; L<MCP::Data> reports every exception that is not of this class
+with this code.
 
 =back
 

@@ -1,7 +1,6 @@
 Revision history for MCP-Data
 
 {{$NEXT}}
-  - First release: the MCP::Data distribution skeleton.
   - Data type definitions (MCP::Data::Type) with string, integer, number,
     boolean, date, list and ref fields; records are checked and normalized
     against their type, failures raise MCP::Data::Error with a code.
@@ -11,12 +10,16 @@ Revision history for MCP-Data
     optional MCP::Data::Role::Backend::Vectors for similarity search.
   - MCP::Data::Backend::YAML keeps one directory per type and one YAML file
     per record, answers filtered queries and holds a cosine vector index.
+    Record files it cannot read, or whose name is no valid record id, come
+    back as warnings.
   - MCP::Data::Test::Backend ships the contract test another backend runs
     to prove it fits.
   - The MCP::Data server with nine tools: type_define, type_list, type_get
     and type_delete for data types, record_create, record_get,
     record_update, record_delete and record_query for records; failures come
-    back as tool results with an error code.
+    back as tool results with an error code. A type whose stored definition
+    cannot be read gives unreadable_type; type_list and type_delete skip it
+    and name it in their warnings.
   - Optional embedding through a Langertha engine (MCP::Data::Embedder) and
     similarity search over the records of a type (MCP::Data::Search), kept
     current in the YAML backend's vector index. With an embedder set the

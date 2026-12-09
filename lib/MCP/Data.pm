@@ -292,7 +292,10 @@ sub _type_tool_specs {
     },
     {
       name        => 'type_list',
-      description => 'List the data types with their description and number of records.',
+      description => join( ' ',
+        'List the data types with their description and number of records.',
+        'Returns types and warnings (types whose stored definition cannot be read; they are not listed).',
+      ),
       annotations => $self->_annotations( readOnlyHint => 1, idempotentHint => 1 ),
       method      => '_tool_type_list',
       parameters  => [],
@@ -394,7 +397,7 @@ sub _record_tool_specs {
         'contains and exists. The pseudo field id can be filtered and sorted as text.',
         'A record without the field matches no condition but exists: false.',
         'Returns records, total (matches before limit and offset) and warnings (files that could',
-        'not be read or do not fit the type).',
+        'not be read or do not fit the type, and .yaml files whose name is not a valid record id).',
       ),
       annotations => $self->_annotations( readOnlyHint => 1, idempotentHint => 1 ),
       method      => '_tool_record_query',
@@ -425,7 +428,8 @@ sub _search_tool_specs {
         'Only types with embed fields can be searched.',
         'filter narrows the records first, as in record_query.',
         'Returns records with score (higher is more similar), most similar first, and warnings',
-        '(records that could not be read or embedded).',
+        '(records that could not be read or embedded, and .yaml files whose name is not a valid',
+        'record id).',
       ),
       annotations => $self->_annotations( readOnlyHint => 1, idempotentHint => 1, openWorldHint => 1 ),
       method      => '_tool_record_search',
@@ -632,7 +636,9 @@ sub _tool_type_define {
 # of a ref is checked, not whether its target exists (design, "Verweise").
 sub _check_existing_records {
   my ( $self, $type ) = @_;
-  my $warnings = $self->backend->find_records( $type, undef )->{warnings};
+  # A warning whose id is no valid record id names a misnamed file, no record.
+  my $warnings = [ grep { $self->type_class->valid_id( $_->{id} ) }
+    @{ $self->backend->find_records( $type, undef )->{warnings} } ];
   return unless @$warnings;
   my @details = map { { id => $_->{id}, reason => $_->{reason} } }
     @$warnings[ 0 .. ( @$warnings > MAX_INCOMPATIBLE ? MAX_INCOMPATIBLE : scalar @$warnings ) - 1 ];
@@ -642,18 +648,34 @@ sub _check_existing_records {
     \@details );
 }
 
+# load_type for a tool that walks every type: a definition that cannot be read
+# (unreadable_type) is pushed onto @$warnings and gives undef; any other error
+# stays one.
+sub _load_or_warn {
+  my ( $self, $name, $warnings ) = @_;
+  my $type = eval { $self->backend->load_type($name) };
+  my $err  = $@;
+  return $type unless $err;
+  croak $err unless blessed $err && $err->isa( $self->error_class ) && $err->code eq 'unreadable_type';
+  push @$warnings, { id => $name, reason => $err->message };
+  return;
+}
+
 sub _tool_type_list {
   my ( $self ) = @_;
-  my @types;
+  my ( @types, @warnings );
   for my $name ( @{ $self->backend->type_names } ) {
-    my $type = $self->backend->load_type($name) // next;
+    my $type = $self->_load_or_warn( $name, \@warnings ) // next;
     push @types, {
       name        => $name,
       description => $type->description,
       records     => $self->backend->count_records($name),
     };
   }
-  return { types => \@types };
+  return {
+    types    => \@types,
+    warnings => \@warnings,
+  };
 }
 
 sub _tool_type_get {
@@ -666,15 +688,18 @@ sub _tool_type_delete {
   my $name = $self->_known_type( $args->{name} )->name;
   my $count = $self->backend->count_records($name);
   $self->_throw( type_not_empty => 'type "'.$name.'" still has '.$count.' record(s)' ) if $count;
+  my @warnings;
   for my $other ( grep { $_ ne $name } @{ $self->backend->type_names } ) {
-    my $refs   = ( $self->backend->load_type($other) // next )->ref_fields;
+    my $refs   = ( $self->_load_or_warn( $other, \@warnings ) // next )->ref_fields;
     my @fields = sort grep { $refs->{$_} eq $name } keys %$refs;
     $self->_throw( type_referenced => 'type "'.$other.'" refers to type "'.$name.'"',
       [ map { { field => $other.'.'.$_, reason => 'ref_type is "'.$name.'"' } } @fields ] )
       if @fields;
   }
   $self->backend->delete_type($name);
-  return { deleted => $name };
+  my $result = { deleted => $name };
+  $result->{warnings} = \@warnings if @warnings;
+  return $result;
 }
 
 #### Record tools
@@ -913,22 +938,34 @@ A C<ref_type> need not exist yet, so two types can refer to each other.
 Creates the type, or replaces the definition of an existing one. A replacement is
 refused with C<type_incompatible> when a stored record would not fit the new
 definition, a record file that cannot be read included: the message gives their number,
-C<details> list up to 20 of them as C<< { id, reason } >>. Nothing is converted. A ref
-field is checked only for its form here, not for whether its target exists.
+C<details> list up to 20 of them as C<< { id, reason } >>. Nothing is converted. A
+backend warning whose C<id> is no valid record id, such as a file C<Ada.yaml> in
+L<MCP::Data::Backend::YAML>, names no stored record and does not count. A ref field is
+checked only for its form here, not for whether its target exists.
+
+C<unreadable_type> when the stored definition of the type to replace cannot be read; it
+is not replaced, so that file has to be fixed by hand.
 
 Result: C<< { "type": <definition> } >>, the definition as stored.
 
 =head2 type_list
 
-No arguments. Result: C<< { "types": [ { "name", "description", "records" }, ... ] } >>,
-one entry per type in the order the backend names them (sorted by name in
+No arguments. Result:
+
+  { "types":    [ { "name": "contact", "description": null, "records": 1 }, ... ],
+    "warnings": [ { "id": "company", "reason": "definition of type \"company\" ..." } ] }
+
+One entry in C<types> per type in the order the backend names them (sorted by name in
 L<MCP::Data::Backend::YAML>); C<description> is C<null> for a type without one,
-C<records> is the number of records.
+C<records> is the number of records. A type whose stored definition cannot be read
+(C<unreadable_type> from the backend) is left out of C<types> and named in C<warnings>,
+with the type name as C<id>. C<warnings> is always present, often empty.
 
 =head2 type_get
 
 Argument: C<name> (text, required). Result: C<< { "type": <definition> } >>;
-C<unknown_type> for a type that does not exist.
+C<unknown_type> for a type that does not exist, C<unreadable_type> for one whose stored
+definition cannot be read.
 
 =head2 type_delete
 
@@ -937,7 +974,12 @@ Argument: C<name> (text, required). Deletes a type, but only one without records
 (C<type_referenced> otherwise, with a detail C<< { field => "other_type.field", reason } >>
 for each such field of the first referring type found).
 
-Result: C<< { "deleted": "<name>" } >>.
+A type whose own stored definition cannot be read is C<unreadable_type> and is not
+deleted. Another type whose definition cannot be read is skipped in the check for refs
+and named in C<warnings> as C<< { "id": "other_type", "reason": ... } >>; its refs are not
+seen.
+
+Result: C<< { "deleted": "<name>" } >>, plus C<warnings> when another type was skipped.
 
 =head2 record_create
 
@@ -1010,8 +1052,10 @@ Result:
     "warnings": [ { "id": "0007", "reason": "..." } ] }
 
 C<total> counts the matches before C<limit> and C<offset>. C<warnings> lists the record
-files that were skipped because they cannot be read or do not fit the type; it is always
-present, often empty.
+files that were skipped because they cannot be read or do not fit the type, and the
+C<.yaml> files whose name is no valid record id, as
+C<< { "id": "Ada", "reason": "file name is not a valid record id" } >> (that C<id> is
+the file name, no record id). It is always present, often empty.
 
 =head2 record_search
 
@@ -1032,7 +1076,9 @@ Result:
 
 The most similar records first, by cosine similarity; a higher C<score> is more similar.
 A record whose text could not be embedded keeps its old index entry, if it has one, and
-is found only with it; it is named in C<warnings>, as are record files that cannot be read or do not fit the type.
+is found only with it; it is named in C<warnings>, as are record files that cannot be
+read or do not fit the type and C<.yaml> files whose name is no valid record id (as in
+L</record_query>).
 
 C<not_searchable> when the type names no C<embed> fields, C<embedding_failed> when the
 search text cannot be embedded.
@@ -1062,7 +1108,7 @@ file exists but cannot be read counts as existing.
 Nothing else checks targets: C<record_get>, C<record_query>, C<record_search> and the
 check of stored records by C<type_define> look only at the form of the id. C<record_delete>
 leaves refs to the deleted record dangling. C<type_delete> refuses a type that another
-type refers to.
+type refers to, unless that other type's definition cannot be read (L</type_delete>).
 
 =head1 SIMILARITY SEARCH
 
@@ -1142,6 +1188,14 @@ C<record_create>, C<record_update>: a ref target does not exist (L</REFERENCES>)
 
 C<record_create>: the id is taken.
 
+=item C<unreadable_type>
+
+Every tool that names a type whose stored definition cannot be read: C<type_define>,
+C<type_get>, C<type_delete>, the record tools, and C<record_create> and C<record_update>
+for a ref field they set whose C<ref_type> it is. C<type_list>, and C<type_delete> for
+every type other than the one to delete, skip such a type and name it in C<warnings>
+instead.
+
 =item C<unreadable_record>
 
 C<record_get>, C<record_update>: the record file cannot be read or does not fit the type.
@@ -1163,9 +1217,7 @@ Only from L</call_tool>, for a name that is no tool.
 
 Anything that is not an L<MCP::Data::Error>, such as a full disk or a bug. The AI gets
 only C<internal error, the server log has the details>; the full text goes to stderr as
-C<mcp-data: tool NAME failed: ...>, since it may name file system paths. A backend can
-also throw C<internal> itself, as L<MCP::Data::Backend::YAML> does for a stored type
-definition that is no longer valid; that message reaches the AI.
+C<mcp-data: tool NAME failed: ...>, since it may name file system paths.
 
 =back
 
