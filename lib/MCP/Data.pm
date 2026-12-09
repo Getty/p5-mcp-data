@@ -7,6 +7,7 @@ use Carp qw( croak );
 use JSON::MaybeXS qw( JSON );
 use MCP::Data::Error;
 use MCP::Data::Filter;
+use MCP::Data::Search;
 use MCP::Data::Type;
 use MCP::Server;
 use Scalar::Util qw( blessed );
@@ -32,13 +33,36 @@ has _tools => (
   is => 'lazy',
 );
 
+# The MCP::Data::Search object, or undef: search is active only with an
+# embedder and a backend that stores vectors.
+has _search => (
+  is => 'lazy',
+);
+
 sub error_class  { 'MCP::Data::Error' }
 sub type_class   { 'MCP::Data::Type' }
 sub filter_class { 'MCP::Data::Filter' }
+sub search_class { 'MCP::Data::Search' }
 sub server_class { 'MCP::Server' }
+
+sub vectors_role { 'MCP::Data::Role::Backend::Vectors' }
 
 # The maximum number of records type_define names when it refuses a definition.
 use constant MAX_INCOMPATIBLE => 20;
+
+# record_search: limit default and maximum.
+use constant {
+  SEARCH_LIMIT_DEFAULT => 10,
+  SEARCH_LIMIT_MAX     => 100,
+};
+
+sub _build__search {
+  my ( $self ) = @_;
+  my $backend = $self->backend;
+  return unless defined $self->embedder
+    && blessed $backend && $backend->can('does') && $backend->does( $self->vectors_role );
+  return $self->search_class->new( backend => $backend, embedder => $self->embedder );
+}
 
 #### Tool table
 
@@ -51,6 +75,7 @@ sub tool_specs {
   return (
     $self->_type_tool_specs,
     $self->_record_tool_specs,
+    $self->_search ? $self->_search_tool_specs : (),
   );
 }
 
@@ -244,6 +269,36 @@ sub _record_tool_specs {
         },
         { name => 'limit',  kind => 'any', description => 'At most this many records, 1 to 500, default 50.' },
         { name => 'offset', kind => 'any', description => 'Skip this many records first, default 0.' },
+      ],
+    },
+  );
+}
+
+# Only with search active. openWorldHint is true: the tool calls the
+# embedding service (design, "Werkzeuge").
+sub _search_tool_specs {
+  my ( $self ) = @_;
+  return (
+    {
+      name        => 'record_search',
+      description => join( ' ',
+        'Find the records of a type whose text is most similar in meaning to the given text.',
+        'Only types with embed fields can be searched.',
+        'filter narrows the records first, as in record_query.',
+        'Returns records with score (higher is more similar), most similar first, and warnings',
+        '(records that could not be read or embedded).',
+      ),
+      annotations => $self->_annotations( readOnlyHint => 1, idempotentHint => 1, openWorldHint => 1 ),
+      method      => '_tool_record_search',
+      parameters  => [
+        { name => 'type', kind => 'text', required => 1, description => 'Type name.' },
+        { name => 'text', kind => 'text', required => 1, description => 'The text to search for.' },
+        {
+          name        => 'limit',
+          kind        => 'any',
+          description => 'At most this many records, 1 to '.SEARCH_LIMIT_MAX.', default '.SEARCH_LIMIT_DEFAULT.'.',
+        },
+        { name => 'filter', kind => 'any', description => 'Field name => value or { op => value }, as in record_query.' },
       ],
     },
   );
@@ -481,6 +536,16 @@ sub _record_result {
   return { record => { type => $type->name, id => $id, data => $data } };
 }
 
+# After a record is written: with search active, its index entry follows. A
+# failure leaves the record stored and goes into the result as a warning.
+sub _indexed_result {
+  my ( $self, $type, $id, $data ) = @_;
+  my $result  = $self->_record_result( $type, $id, $data );
+  my $warning = $self->_search ? $self->_search->index_record( $type, $id, $data ) : undef;
+  $result->{warnings} = [$warning] if $warning;
+  return $result;
+}
+
 # Writing a record needs each ref target, type and record, to exist (design,
 # "Verweise"): record_create checks every ref field, record_update only those
 # its patch names, given in $only. A target file that exists but cannot be
@@ -517,7 +582,7 @@ sub _tool_record_create {
   my $data = $type->check_record( $args->{data} );
   $self->_check_refs( $type, $data );
   my $id = $self->backend->create_record( $type->name, $args->{id}, $data );
-  return $self->_record_result( $type, $id, $data );
+  return $self->_indexed_result( $type, $id, $data );
 }
 
 # Refs are not checked here: their targets may be gone (design, "Verweise").
@@ -545,7 +610,7 @@ sub _tool_record_update {
   my $data = $type->merge_record( $old, $args->{data} );
   $self->_check_refs( $type, $data, $args->{data} );
   $self->backend->update_record( $type->name, $id, $data );
-  return $self->_record_result( $type, $id, $data );
+  return $self->_indexed_result( $type, $id, $data );
 }
 
 sub _tool_record_delete {
@@ -553,7 +618,27 @@ sub _tool_record_delete {
   my $id   = $self->_record_id( $args->{id} );
   my $type = $self->_known_type( $args->{type}, 'type' );
   $self->backend->delete_record( $type->name, $id );
-  return { deleted => { type => $type->name, id => $id } };
+  my $result  = { deleted => { type => $type->name, id => $id } };
+  my $warning = $self->_unindex( $type, $id );
+  $result->{warnings} = [$warning] if $warning;
+  return $result;
+}
+
+# After a record is deleted: with search active, its index entry goes too. The
+# record is gone either way, so a failure is a warning, never an error. As in
+# MCP::Data::Search->index_record, a domain error's message passes; any other
+# (a file system message may carry a path) gets a fixed reason.
+sub _unindex {
+  my ( $self, $type, $id ) = @_;
+  return unless $self->_search;
+  return if eval { $self->_search->remove_record( $type, $id ); 1 };
+  my $err = $@;
+  return {
+    id     => $id,
+    reason => 'index not updated: '.( blessed $err && $err->isa( $self->error_class )
+      ? $err->message
+      : 'the vector index could not be written' ),
+  };
 }
 
 sub _tool_record_query {
@@ -567,6 +652,49 @@ sub _tool_record_query {
     total    => $found->{total},
     warnings => $found->{warnings},
   };
+}
+
+#### Search tool
+
+# limit and filter are checked together, so one answer names every problem.
+# Only filter goes to MCP::Data::Filter: its limit has the bounds of record_query.
+sub _tool_record_search {
+  my ( $self, $args ) = @_;
+  my $type = $self->_known_type( $args->{type}, 'type' );
+  my @details;
+  my $limit = $self->_search_limit( $args->{limit}, \@details );
+  my $filter;
+  if ( defined $args->{filter} ) {
+    $filter = eval { $self->filter_class->build( $type, { filter => $args->{filter} } ) };
+    if ( my $err = $@ ) {
+      croak $err unless blessed $err && $err->isa( $self->error_class ) && $err->code eq 'invalid_filter';
+      push @details, @{ $err->details // [] };
+    }
+  }
+  $self->_throw( invalid_filter => join( '; ', map { $_->{field}.': '.$_->{reason} } @details ), \@details )
+    if @details;
+
+  my $found = $self->_search->search( $type, $args->{text}, $limit, $filter );
+  return {
+    records => [
+      map { { type => $type->name, id => $_->{id}, data => $_->{data}, score => $_->{score} } }
+        @{ $found->{records} }
+    ],
+    warnings => $found->{warnings},
+  };
+}
+
+# A whole number from 1 to SEARCH_LIMIT_MAX, as text or number; no capping.
+sub _search_limit {
+  my ( $self, $value, $details ) = @_;
+  return SEARCH_LIMIT_DEFAULT unless defined $value;
+  my $n = !ref $value && $value =~ /\A[0-9]+\z/ ? 0 + $value : undef;
+  return $n if defined $n && "$n" =~ /\A[0-9]+\z/ && $n >= 1 && $n <= SEARCH_LIMIT_MAX;
+  push @$details, {
+    field  => 'limit',
+    reason => 'must be a whole number from 1 to '.SEARCH_LIMIT_MAX.', got '.$self->_show($value),
+  };
+  return;
 }
 
 1;

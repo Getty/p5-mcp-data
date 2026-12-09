@@ -19,7 +19,10 @@ Revision history for MCP-Data
     back as tool results with an error code.
   - Optional embedding through a Langertha engine (MCP::Data::Embedder) and
     similarity search over the records of a type (MCP::Data::Search), kept
-    current in the YAML backend's vector index.
+    current in the YAML backend's vector index. With an embedder set the
+    server adds the record_search tool, indexes records on create and update
+    and removes them on delete; an index failure comes back as a warning in
+    the result, never as a failed write.
   - The mcp-data command runs the server over stdio on a YAML data
     directory (--dir); --embedding-engine, --embedding-model and
     --embedding-url set up the embedder.
