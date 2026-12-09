@@ -1,0 +1,40 @@
+---
+claimed_at: 2026-12-09T22:58:13Z
+claimed_by: p5-mcp-data
+class: standard
+completed: 2026-12-09T22:58:12Z
+created: 2026-12-09T22:05:45Z
+depends_on:
+- 12
+id: 18
+priority: medium
+started: 2026-12-09T22:58:12Z
+status: done
+tags:
+- tests
+- embedding
+title: 'Embedder/Search: Testluecken und Strip-Regex nachziehen'
+updated: 2026-12-09T22:58:13Z
+---
+
+Aus dem Review von k12 (Runde 2): (1) kein Test prueft das \z-Anker der Engine-Name-Pruefung (Embedder.pm:42), z. B. 'OpenAI/../Foo', 'OpenAI\n' -> 'engine name must match'; ebenso !ref. (2) Kurztext 'no Langertha engine "X" installed' und das Entfernen der @INC-Liste sind ungetestet (t/embedder.t:127-130: exakter Text, unlike @INC und /home/). (3) Laengenvergleich in index_record (Search.pm:105) ungetestet. (4) Strip-Regex schneidet ab dem ersten ' at ' (Statuscode geht verloren); Vorschlag Reviewer: s/ at (?:(?! at ).)+? line \d+\.?(?=,|\z)//g in Embedder.pm und Search.pm.
+
+Schritt 1: test-writer, Tests in t/embedder.t und t/search.t (lib/ ist gerade beim doc-writer). Schritt 2: worker, Strip-Regex, nach k14.
+
+Schritt 1 fertig: Tests in t/embedder.t, t/search.t gestaged; Punkt 1-3 gruen und gegen Mutanten scharf, Punkt 4 erwartet rot. Entscheidung Hauptsession: 'Can't locate X.pm in @INC (you may need to install X)' bei fehlender Abhaengigkeit bleibt so (kein Pfad, nur Modulname). Schritt 2 (worker, Regex) nach k14.
+
+Schritt 2 gestartet (worker): Regex, doppelter Praefix 'embedding failed: embedding failed:', dazu t/embedder.t Test 23 pruefen (im doc-writer-Lauf rot).
+
+Schritt 2+3 fertig: Regex, doppelter Praefix, Test 23 korrigiert, Regressionstest; prove 473 und dzil test 484 gruen. Review.
+
+Review 1: zurueck. Neue Regex verraet Pfade bei verschachtelten Fehlern ('refused at /A line 5. at /B line 7.' -> /A bleibt stehen) und bei Pfaden mit ' at '. Entscheidung Hauptsession, ersetzt die alte: kein Pfad darf je durchkommen, das hat Vorrang vor Wortlaut. Ein Ort ist ' at ' gefolgt von Pfadanfang (/, \, Laufwerk:, (eval N)) bis ' line N'; jeder solche Ort wird entfernt, auch mitten im Text; Text wie 'at host api.example: 401' bleibt. Moos ' at reader X (defined at FILE line N)' ganz entfernen. '\A' der Praefix-Entfernung testen.
+
+Runde 1 behoben: eine Strip-Funktion MCP::Data::Embedder->error_text, jeder Ort mit Pfadanfang entfernt, Moo-Form ganz; Tests fuer verschachtelt, Pfad mit ' at ', Moo, \A. prove 480, dzil test 491 gruen. Review 2.
+
+Review 2: zurueck (nur Testluecke, Code erfuellt die Regel). Laufwerk (C:\...) und (eval N) ohne Test, Mutanten ueberleben; optional zwei Moo-Formen und Text zwischen zwei Orten. POD: error_text 'Other text with at stays' und embed 'without file names and line numbers' zu stark. POD vollstaendig. Runde 3 ist die letzte vor dem Maintainer.
+
+Runde 2 behoben: Tests fuer Laufwerk, (eval N), zwei Moo-Formen, Text zwischen Orten (je gegen Mutant scharf); POD error_text/embed praezisiert. Review 3 (letzte).
+
+Review 3: bestanden (isoliert dzil test 493 gruen, alle 14 Mutanten gefangen). Commit nach k19/k20.
+
+2026-12-09 22:58 Committed as 0a51e31 (code, tests, POD, Changes). Scratch copy of HEAD: dzil test 502 PASS, no warnings; dzil build clean, podchecker OK on all built files.
