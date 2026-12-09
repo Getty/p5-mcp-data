@@ -1,0 +1,31 @@
+---
+claimed_at: 2026-12-09T22:32:47Z
+claimed_by: p5-mcp-data
+class: standard
+completed: 2026-12-09T22:32:46Z
+created: 2026-12-09T19:32:16Z
+depends_on:
+- 13
+id: 14
+priority: low
+started: 2026-12-09T22:32:46Z
+status: done
+title: 'Dokumentation: POD und README'
+updated: 2026-12-09T22:32:47Z
+---
+
+Plan: docs/superpowers/plans/2026-12-09-mcp-data.md, Task 12. Entwurf: docs/superpowers/specs/2026-12-09-mcp-data-design.md. Ablauf: mcp-data-doc-writer (in lib/ und bin/ nur POD-Bloecke, README.md) -> mcp-data-reviewer -> Commit (mcp-data-release-manager). Agenten mit model opus. Check: prove -lr t und dzil test.
+
+Schritt 1: doc-writer schreibt POD in allen lib/-Modulen ausser MCP/Data.pm (k13 offen), bin/mcp-data, README.md. Data.pm-POD folgt nach dem k13-Commit.
+
+Schritt 1 fertig: POD in 9 lib-Modulen, bin/mcp-data, README.md gestaged; Code unveraendert (geprueft). Rot nur durch die erwarteten k18-Tests. Schritt 2: POD lib/MCP/Data.pm.
+
+Schritt 2 fertig: POD lib/MCP/Data.pm, README ergaenzt; Code unveraendert geprueft. Review.
+
+Review 1: zurueck. (1) Error.pm 51-54: invalid_name nennt 'field name', ein falscher Feldname gibt aber invalid_type. (2) README.md 206: perldoc auf die Quelldatei zeigt die Bundle-Kurzbefehle nicht; auf das installierte Modul verweisen.
+
+Runde 1 behoben (Error.pm invalid_name/invalid_type, README perldoc). Review 2.
+
+Review 2: bestanden. Commit ohne Embedder.pm/Search.pm; deren POD geht mit k18.
+
+2026-12-09 22:32 Committed as 835d86b (10 files, POD and README.md). No Changes entry: docs for the first, unreleased release are covered by the existing entries. dzil test on a HEAD snapshot: PASS, 477 tests; podchecker OK on all built files.
