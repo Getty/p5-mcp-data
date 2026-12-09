@@ -25,7 +25,8 @@ Revision history for MCP-Data
     current in the YAML backend's vector index. With an embedder set the
     server adds the record_search tool, indexes records on create and update
     and removes them on delete; an index failure comes back as a warning in
-    the result, never as a failed write.
+    the result, never as a failed write. An engine error reaches the client
+    as its first line, with every file location removed.
   - The mcp-data command runs the server over stdio on a YAML data
     directory (--dir); --embedding-engine, --embedding-model and
     --embedding-url set up the embedder.

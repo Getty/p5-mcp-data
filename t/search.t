@@ -11,6 +11,7 @@ use Path::Tiny;
 use Scalar::Util qw( blessed );
 
 use MCP::Data::Backend::YAML;
+use MCP::Data::Embedder;
 use MCP::Data::Filter;
 use MCP::Data::Search;
 use MCP::Data::Type;
@@ -40,6 +41,30 @@ use MCP::Data::Test::FakeEmbedder;
   has model  => ( is => 'ro', default => 'fake-1' );
 
   sub embed { $_[0]->result->( $_[1] ) }
+}
+
+#### Local::DyingEngine ########################################################
+
+# A Langertha-like engine for MCP::Data::Embedder whose simple_embedding dies.
+{
+  package Local::DyingEngine;
+  use Moo;
+
+  sub embedding_model  { 'dying-1' }
+  sub simple_embedding { die "boom\n" }
+}
+
+#### Local::Engine::Says #######################################################
+
+# A Langertha-like engine whose simple_embedding dies with the given text.
+{
+  package Local::Engine::Says;
+  use Moo;
+
+  has text => ( is => 'ro', required => 1 );
+
+  sub embedding_model  { 'says-1' }
+  sub simple_embedding { die $_[0]->text }
 }
 
 #### Fixtures ##################################################################
@@ -470,6 +495,217 @@ subtest 'index_record rebuilds the index on a model change' => sub {
   my $state = $backend->vector_state('kontakt');
   is $state->{model}, 'fake-2', 'index has the new model';
   is_deeply [ keys %{ $state->{hashes} } ], ['0001'], 'only the newly embedded record';
+};
+
+subtest 'index_record rebuilds the index on a length change under the same model' => sub {
+  my ( $dir, $backend ) = setup();
+  index_all( MCP::Data::Search->new( backend => $backend, embedder => fake() ), $backend );
+  is $backend->vector_state('kontakt')->{dimensions}, 3, 'index starts at length 3';
+
+  my $fake4d = MCP::Data::Test::FakeEmbedder->new( vectors => \%vectors_4d );    # model fake-1 too
+  my $search4d = MCP::Data::Search->new( backend => $backend, embedder => $fake4d );
+  is $search4d->index_record( $kontakt, '0001', $data{'0001'} ), undef, 'no warning';
+  my $state = $backend->vector_state('kontakt');
+  is $state->{model}, 'fake-1', 'same model';
+  is $state->{dimensions}, 4, 'index has the new length';
+  is_deeply [ keys %{ $state->{hashes} } ], ['0001'], 'rebuilt: only the newly embedded record';
+};
+
+subtest 'embedder error text keeps " at " inside the message' => sub {
+  my ( $dir, $backend ) = setup();
+  my $search = MCP::Data::Search->new(
+    backend  => $backend,
+    embedder => Local::Embedder->new(
+      result => sub { die "request failed at host api.example: 401 at /x/HTTP.pm line 88.\n" },
+    ),
+  );
+  my $err = error_of { $search->search( $kontakt, $text{q_ada}, 10, undef ) };
+  is code_of($err), 'embedding_failed', 'search -> embedding_failed';
+  is blessed $err ? $err->message : '',
+    'embedding the search text failed: request failed at host api.example: 401',
+    'search: status code kept, file path cut';
+
+  my $warnings = $search->sync($kontakt);
+  is_deeply [ map { $_->{reason} } @$warnings ],
+    [ ('embedding failed: request failed at host api.example: 401') x 3 ],
+    'sync: status code kept, file path cut' or diag explain $warnings;
+};
+
+subtest 'real MCP::Data::Embedder fails: "embedding failed" said once' => sub {
+  my $dir = Path::Tiny->tempdir;
+  my $backend = MCP::Data::Backend::YAML->new( dir => "$dir" );
+  $backend->save_type($kontakt);
+  $backend->create_record( 'kontakt', '0001', $data{'0001'} );
+  my $search = MCP::Data::Search->new(
+    backend  => $backend,
+    embedder => MCP::Data::Embedder->new( engine => Local::DyingEngine->new ),
+  );
+
+  is_deeply [ map { $_->{reason} } @{ $search->sync($kontakt) } ], ['embedding failed: boom'],
+    'sync warning: prefix once';
+  my $err = error_of { $search->search( $kontakt, $text{q_ada}, 10, undef ) };
+  is code_of($err), 'embedding_failed', 'search -> embedding_failed';
+  is blessed $err ? $err->message : '', 'embedding the search text failed: boom',
+    'search error: no second "embedding failed"';
+};
+
+#### embedder error text: no path ever ########################################
+# The engines below live in files under a temporary directory, so every
+# "at FILE line N" Perl adds carries a real absolute path. Local::Embedder
+# passes the raw error on, so Search cleans it itself.
+
+sub engine_in {
+  my ( $dir, $package, $code ) = @_;
+  ( my $file = $package.'.pm' ) =~ s{::}{/}g;
+  path( $dir, $file )->touchpath->spew_utf8($code);
+  local @INC = ( "$dir", @INC );
+  require $file;
+  return $package->new;
+}
+
+sub search_failing_with {
+  my ( $backend, $result ) = @_;
+  return MCP::Data::Search->new(
+    backend  => $backend,
+    embedder => Local::Embedder->new( result => $result ),
+  );
+}
+
+# search error and sync warnings of a search whose embedder fails
+sub messages_of {
+  my ( $search ) = @_;
+  my $err = error_of { $search->search( $kontakt, $text{q_ada}, 10, undef ) };
+  return (
+    code_of($err),
+    blessed $err ? $err->message : '',
+    [ map { $_->{reason} } @{ $search->sync($kontakt) } ],
+  );
+}
+
+sub path_free_ok {
+  my ( $messages, $dir, $label ) = @_;
+  my @parts = grep { length >= 3 } split m{/| at }, "$dir";
+  for my $message (@$messages) {
+    unlike $message, qr{/}, $label.': no "/"';
+    unlike $message, qr/line \d/, $label.': no "line N"';
+    is_deeply [ grep { index( $message, $_ ) >= 0 } @parts ], [], $label.': no part of the path';
+  }
+}
+
+subtest 'nested croak: both "at FILE line N" cut' => sub {
+  my ( $data_dir, $backend ) = setup();
+  my $dir = Path::Tiny->tempdir;
+  my $engine = engine_in( $dir, 'Local::Nested::Engine', <<'PERL' );
+package Local::Nested::Client;
+use Carp qw( croak );
+sub _connect { die 'connection refused' }
+sub request {
+  my $in = eval { _connect(); 1 } ? '' : $@;
+  chomp $in;
+  croak 'embedding request failed: '.$in;
+}
+package Local::Nested::Engine;
+sub new { bless {}, shift }
+sub embedding_model { 'nested-1' }
+sub simple_embedding { Local::Nested::Client->request }
+1;
+PERL
+  my $raw = error_of { $engine->simple_embedding('x') };
+  like $raw, qr{\A\Qembedding request failed: connection refused at \E/.+ line \d+\. at /.+ line \d+\.$},
+    'fixture: the engine error carries two "at FILE line N"' or diag $raw;
+
+  my ( $code, $message, $reasons ) =
+    messages_of( search_failing_with( $backend, sub { $engine->simple_embedding( $_[0] ) } ) );
+  is $code, 'embedding_failed', 'search -> embedding_failed';
+  is $message, 'embedding the search text failed: embedding request failed: connection refused',
+    'search: exact message';
+  is_deeply $reasons, [ ('embedding failed: embedding request failed: connection refused') x 3 ],
+    'sync: exact warnings' or diag explain $reasons;
+  path_free_ok( [ $message, @$reasons ], $dir, 'nested croak' );
+};
+
+subtest 'path containing " at ": no part of it in the message' => sub {
+  my ( $data_dir, $backend ) = setup();
+  my $dir = path( Path::Tiny->tempdir, 'look at me' );
+  my $engine = engine_in( $dir, 'Local::AtPath::Engine', <<'PERL' );
+package Local::AtPath::Engine;
+sub new { bless {}, shift }
+sub embedding_model { 'at-1' }
+sub simple_embedding { die 'connection refused' }
+1;
+PERL
+  my $raw = error_of { $engine->simple_embedding('x') };
+  like $raw, qr{ at /.+/look at me/.+ line \d+\.$}, 'fixture: the path has " at " in it' or diag $raw;
+
+  my ( $code, $message, $reasons ) =
+    messages_of( search_failing_with( $backend, sub { $engine->simple_embedding( $_[0] ) } ) );
+  is $code, 'embedding_failed', 'search -> embedding_failed';
+  is $message, 'embedding the search text failed: connection refused', 'search: exact message';
+  is_deeply $reasons, [ ('embedding failed: connection refused') x 3 ], 'sync: exact warnings'
+    or diag explain $reasons;
+  path_free_ok( [ $message, @$reasons ], $dir, 'path with " at "' );
+};
+
+subtest 'Moo "at reader X (defined at FILE line N) line N" cut whole' => sub {
+  my ( $data_dir, $backend ) = setup();
+  my $moo = 'Langertha::Engine::OpenAI requires LANGERTHA_OPENAI_API_KEY or api_key set';
+  my ( $code, $message, $reasons ) = messages_of( search_failing_with( $backend, sub {
+    die $moo.' at reader Langertha::Engine::OpenAIBase::api_key (defined at /x/Y.pm line 12) line 30.'."\n";
+  } ) );
+  is $code, 'embedding_failed', 'search -> embedding_failed';
+  is $message, 'embedding the search text failed: '.$moo, 'search: nothing after "set"';
+  is_deeply $reasons, [ ( 'embedding failed: '.$moo ) x 3 ], 'sync: nothing after "set"'
+    or diag explain $reasons;
+};
+
+subtest 'every location form cut, text between locations kept' => sub {
+  my %case = (
+    'drive letter, no .pm'          => [ "boom at C:\\x\\run line 3.\n", 'boom' ],
+    '(eval N)'                      => [ "boom at (eval 12) line 1.\n",  'boom' ],
+    'two Moo forms in one line'     => [
+      'a at reader C::d (defined at /p/Q.pm line 3) line 4.'
+        .' b at reader E::f (defined at /p/R.pm line 5) line 6.'."\n",
+      'a b',
+    ],
+    'text between two locations'    => [
+      "inner at /a/I.pm line 1. outer at /b/O.pm line 2.\n", 'inner outer',
+    ],
+  );
+  for my $label ( sort keys %case ) {
+    my ( $raw, $want ) = @{ $case{$label} };
+    my ( $data_dir, $backend ) = setup();
+    my ( $code, $message, $reasons ) = messages_of( search_failing_with( $backend, sub { die $raw } ) );
+    is $code, 'embedding_failed', $label.': search -> embedding_failed';
+    is $message, 'embedding the search text failed: '.$want, $label.': search, exact message';
+    is_deeply $reasons, [ ( 'embedding failed: '.$want ) x 3 ], $label.': sync, exact warnings'
+      or diag explain $reasons;
+  }
+};
+
+subtest '"embedding failed: " dropped only at the start' => sub {
+  my ( $data_dir, $backend ) = setup();
+
+  # Any embedder may throw embedding_failed; this one without the prefix.
+  my ( $code, $message, $reasons ) = messages_of( search_failing_with( $backend, sub {
+    MCP::Data::Error->throw( code => 'embedding_failed', message => 'foo embedding failed: bar' );
+  } ) );
+  is $code, 'embedding_failed', 'search -> embedding_failed';
+  is $message, 'embedding the search text failed: foo embedding failed: bar',
+    'search: inner "embedding failed: " kept';
+  is_deeply $reasons, [ ('embedding failed: foo embedding failed: bar') x 3 ],
+    'sync: inner "embedding failed: " kept' or diag explain $reasons;
+
+  # Through MCP::Data::Embedder: its own prefix goes, the engine's text stays.
+  ( $code, $message, $reasons ) = messages_of( MCP::Data::Search->new(
+    backend  => $backend,
+    embedder => MCP::Data::Embedder->new(
+      engine => Local::Engine::Says->new( text => "foo embedding failed: bar\n" ),
+    ),
+  ) );
+  is $message, 'embedding the search text failed: foo embedding failed: bar',
+    'real embedder, search: inner "embedding failed: " kept';
+  is_deeply $reasons, [ ('embedding failed: foo embedding failed: bar') x 3 ],
+    'real embedder, sync: inner "embedding failed: " kept' or diag explain $reasons;
 };
 
 subtest 'sync on a type without embed' => sub {
