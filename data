@@ -1,0 +1,25 @@
+---
+claimed_at: 2026-12-09T23:48:41Z
+claimed_by: p5-mcp-data
+class: standard
+completed: 2026-12-09T23:48:41Z
+created: 2026-12-09T22:23:34Z
+id: 23
+priority: low
+started: 2026-12-09T23:33:26Z
+status: done
+tags:
+- design
+title: Kleinigkeiten aus der Doku von MCP::Data
+updated: 2026-12-09T23:48:41Z
+---
+
+Aus k14 Schritt 2: (1) type_delete mit type_referenced nennt nur den ersten verweisenden Typ; (2) Embedder mit Backend ohne Vectors-Rolle wird stumm ignoriert (Meldung beim Start?); (3) Fehlerergebnisse tragen kein structuredContent, details nur als Textzeilen.
+
+Festlegungen Hauptsession: (1) type_referenced nennt alle verweisenden Typen (je einer in details); (2) MCP::Data->new mit Embedder und Backend ohne Vectors-Rolle -> invalid_argument beim Bau, nicht stumm; (3) Fehlerergebnisse bleiben reiner Text (MCP 0.15) - Punkt geschlossen.
+
+Worker und Tests fertig (Data.pm; t/tools-type.t, tools-query.t, tools-record.t, tools-search.t). prove 508, dzil test 519 gruen. Gemeinsamer Review mit k17/k23.
+
+Review: bestanden (isoliert dzil test 513, alle 9 Mutanten gefangen).
+
+Committed in f140ea2 (together with k17); dzil test on a clean clone of HEAD: 513 tests, PASS.
