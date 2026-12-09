@@ -1,0 +1,80 @@
+{"action":"create","agent":"Torsten Raudssus","detail":"todo","task_id":1,"ts":"2026-12-09T18:59:03Z"}
+{"action":"create","agent":"Torsten Raudssus","detail":"todo","task_id":2,"ts":"2026-12-09T18:59:04Z"}
+{"action":"create","agent":"Torsten Raudssus","detail":"todo","task_id":3,"ts":"2026-12-09T18:59:04Z"}
+{"action":"move","agent":"p5-mcp-data","detail":"in-progress","task_id":1,"ts":"2026-12-09T19:14:31Z"}
+{"action":"edit","agent":"p5-mcp-data","detail":"in-progress","task_id":1,"ts":"2026-12-09T19:14:32Z"}
+{"action":"edit","agent":"p5-mcp-data","detail":"in-progress","task_id":1,"ts":"2026-12-09T19:20:19Z"}
+{"action":"handoff","agent":"p5-mcp-data","detail":"review","task_id":1,"ts":"2026-12-09T19:20:23Z"}
+{"action":"edit","agent":"p5-mcp-data","detail":"review","task_id":1,"ts":"2026-12-09T19:21:45Z"}
+{"action":"move","agent":"p5-mcp-data","detail":"done","task_id":1,"ts":"2026-12-09T19:22:18Z"}
+{"action":"edit","agent":"p5-mcp-data","detail":"done","task_id":1,"ts":"2026-12-09T19:22:19Z"}
+{"action":"create","agent":"Torsten Raudssus","detail":"todo","task_id":4,"ts":"2026-12-09T19:32:12Z"}
+{"action":"create","agent":"Torsten Raudssus","detail":"todo","task_id":5,"ts":"2026-12-09T19:32:12Z"}
+{"action":"create","agent":"Torsten Raudssus","detail":"todo","task_id":6,"ts":"2026-12-09T19:32:13Z"}
+{"action":"create","agent":"Torsten Raudssus","detail":"todo","task_id":7,"ts":"2026-12-09T19:32:13Z"}
+{"action":"create","agent":"Torsten Raudssus","detail":"todo","task_id":8,"ts":"2026-12-09T19:32:13Z"}
+{"action":"create","agent":"Torsten Raudssus","detail":"todo","task_id":9,"ts":"2026-12-09T19:32:14Z"}
+{"action":"create","agent":"Torsten Raudssus","detail":"todo","task_id":10,"ts":"2026-12-09T19:32:14Z"}
+{"action":"create","agent":"Torsten Raudssus","detail":"todo","task_id":11,"ts":"2026-12-09T19:32:15Z"}
+{"action":"create","agent":"Torsten Raudssus","detail":"todo","task_id":12,"ts":"2026-12-09T19:32:15Z"}
+{"action":"create","agent":"Torsten Raudssus","detail":"todo","task_id":13,"ts":"2026-12-09T19:32:16Z"}
+{"action":"create","agent":"Torsten Raudssus","detail":"todo","task_id":14,"ts":"2026-12-09T19:32:16Z"}
+{"action":"create","agent":"Torsten Raudssus","detail":"todo","task_id":15,"ts":"2026-12-09T19:32:17Z"}
+{"action":"edit","agent":"Torsten Raudssus","detail":"todo","task_id":3,"ts":"2026-12-09T19:32:17Z"}
+{"action":"move","agent":"p5-mcp-data","detail":"review","task_id":3,"ts":"2026-12-09T19:32:18Z"}
+{"action":"edit","agent":"Torsten Raudssus","detail":"todo","task_id":2,"ts":"2026-12-09T19:32:26Z"}
+{"action":"edit","agent":"p5-mcp-data","detail":"review","task_id":3,"ts":"2026-12-09T19:35:38Z"}
+{"action":"edit","agent":"Torsten Raudssus","detail":"todo","task_id":14,"ts":"2026-12-09T19:36:55Z"}
+{"action":"edit","agent":"Torsten Raudssus","detail":"todo","task_id":15,"ts":"2026-12-09T19:36:55Z"}
+{"action":"edit","agent":"p5-mcp-data","detail":"review","task_id":3,"ts":"2026-12-09T19:36:56Z"}
+{"action":"edit","agent":"p5-mcp-data","detail":"review","task_id":3,"ts":"2026-12-09T19:38:59Z"}
+{"action":"move","agent":"p5-mcp-data","detail":"done","task_id":3,"ts":"2026-12-09T19:39:36Z"}
+{"action":"edit","agent":"p5-mcp-data","detail":"done","task_id":3,"ts":"2026-12-09T19:39:37Z"}
+{"action":"move","agent":"p5-mcp-data","detail":"in-progress","task_id":2,"ts":"2026-12-09T20:32:44Z"}
+{"action":"edit","agent":"p5-mcp-data","detail":"in-progress","task_id":2,"ts":"2026-12-09T20:32:45Z"}
+{"action":"edit","agent":"p5-mcp-data","detail":"in-progress","task_id":2,"ts":"2026-12-09T20:33:03Z"}
+{"action":"move","agent":"p5-mcp-data","detail":"in-progress","task_id":4,"ts":"2026-12-09T21:30:37Z"}
+{"action":"edit","agent":"p5-mcp-data","detail":"in-progress","task_id":4,"ts":"2026-12-09T21:30:38Z"}
+{"action":"move","agent":"p5-mcp-data","detail":"in-progress","task_id":5,"ts":"2026-12-09T21:30:38Z"}
+{"action":"edit","agent":"p5-mcp-data","detail":"in-progress","task_id":5,"ts":"2026-12-09T21:30:39Z"}
+{"action":"move","agent":"p5-mcp-data","detail":"in-progress","task_id":6,"ts":"2026-12-09T21:30:39Z"}
+{"action":"edit","agent":"p5-mcp-data","detail":"in-progress","task_id":6,"ts":"2026-12-09T21:30:40Z"}
+{"action":"move","agent":"p5-mcp-data","detail":"in-progress","task_id":7,"ts":"2026-12-09T21:30:40Z"}
+{"action":"edit","agent":"p5-mcp-data","detail":"in-progress","task_id":7,"ts":"2026-12-09T21:30:40Z"}
+{"action":"move","agent":"p5-mcp-data","detail":"in-progress","task_id":8,"ts":"2026-12-09T21:30:41Z"}
+{"action":"edit","agent":"p5-mcp-data","detail":"in-progress","task_id":8,"ts":"2026-12-09T21:30:41Z"}
+{"action":"move","agent":"p5-mcp-data","detail":"in-progress","task_id":9,"ts":"2026-12-09T21:30:42Z"}
+{"action":"edit","agent":"p5-mcp-data","detail":"in-progress","task_id":9,"ts":"2026-12-09T21:30:42Z"}
+{"action":"move","agent":"p5-mcp-data","detail":"in-progress","task_id":10,"ts":"2026-12-09T21:30:43Z"}
+{"action":"edit","agent":"p5-mcp-data","detail":"in-progress","task_id":10,"ts":"2026-12-09T21:30:43Z"}
+{"action":"move","agent":"p5-mcp-data","detail":"in-progress","task_id":11,"ts":"2026-12-09T21:30:44Z"}
+{"action":"edit","agent":"p5-mcp-data","detail":"in-progress","task_id":11,"ts":"2026-12-09T21:30:44Z"}
+{"action":"move","agent":"p5-mcp-data","detail":"in-progress","task_id":12,"ts":"2026-12-09T21:30:44Z"}
+{"action":"edit","agent":"p5-mcp-data","detail":"in-progress","task_id":12,"ts":"2026-12-09T21:30:45Z"}
+{"action":"move","agent":"p5-mcp-data","detail":"in-progress","task_id":13,"ts":"2026-12-09T21:30:45Z"}
+{"action":"edit","agent":"p5-mcp-data","detail":"in-progress","task_id":13,"ts":"2026-12-09T21:30:46Z"}
+{"action":"edit","agent":"p5-mcp-data","detail":"in-progress","task_id":2,"ts":"2026-12-09T21:39:30Z"}
+{"action":"edit","agent":"p5-mcp-data","detail":"in-progress","task_id":2,"ts":"2026-12-09T21:39:54Z"}
+{"action":"edit","agent":"p5-mcp-data","detail":"in-progress","task_id":2,"ts":"2026-12-09T21:40:29Z"}
+{"action":"move","agent":"p5-mcp-data","detail":"done","task_id":2,"ts":"2026-12-09T21:42:07Z"}
+{"action":"edit","agent":"p5-mcp-data","detail":"done","task_id":2,"ts":"2026-12-09T21:42:08Z"}
+{"action":"edit","agent":"p5-mcp-data","detail":"in-progress","task_id":4,"ts":"2026-12-09T21:43:07Z"}
+{"action":"edit","agent":"p5-mcp-data","detail":"in-progress","task_id":4,"ts":"2026-12-09T21:49:16Z"}
+{"action":"move","agent":"p5-mcp-data","detail":"review","task_id":4,"ts":"2026-12-09T21:49:16Z"}
+{"action":"edit","agent":"p5-mcp-data","detail":"in-progress","task_id":5,"ts":"2026-12-09T21:49:16Z"}
+{"action":"move","agent":"p5-mcp-data","detail":"done","task_id":4,"ts":"2026-12-09T21:49:34Z"}
+{"action":"edit","agent":"p5-mcp-data","detail":"done","task_id":4,"ts":"2026-12-09T21:49:35Z"}
+{"action":"edit","agent":"p5-mcp-data","detail":"in-progress","task_id":12,"ts":"2026-12-09T21:50:11Z"}
+{"action":"edit","agent":"p5-mcp-data","detail":"in-progress","task_id":8,"ts":"2026-12-09T21:50:11Z"}
+{"action":"edit","agent":"p5-mcp-data","detail":"in-progress","task_id":9,"ts":"2026-12-09T21:50:12Z"}
+{"action":"edit","agent":"p5-mcp-data","detail":"in-progress","task_id":6,"ts":"2026-12-09T21:52:01Z"}
+{"action":"edit","agent":"p5-mcp-data","detail":"in-progress","task_id":7,"ts":"2026-12-09T21:52:01Z"}
+{"action":"edit","agent":"p5-mcp-data","detail":"in-progress","task_id":11,"ts":"2026-12-09T21:52:03Z"}
+{"action":"edit","agent":"p5-mcp-data","detail":"in-progress","task_id":5,"ts":"2026-12-09T21:53:39Z"}
+{"action":"edit","agent":"p5-mcp-data","detail":"in-progress","task_id":9,"ts":"2026-12-09T21:53:53Z"}
+{"action":"edit","agent":"p5-mcp-data","detail":"in-progress","task_id":10,"ts":"2026-12-09T21:53:54Z"}
+{"action":"edit","agent":"p5-mcp-data","detail":"in-progress","task_id":8,"ts":"2026-12-09T21:54:09Z"}
+{"action":"edit","agent":"p5-mcp-data","detail":"in-progress","task_id":10,"ts":"2026-12-09T21:57:37Z"}
+{"action":"edit","agent":"p5-mcp-data","detail":"in-progress","task_id":13,"ts":"2026-12-09T21:57:37Z"}
+{"action":"edit","agent":"p5-mcp-data","detail":"in-progress","task_id":6,"ts":"2026-12-09T21:58:04Z"}
+{"action":"edit","agent":"p5-mcp-data","detail":"in-progress","task_id":7,"ts":"2026-12-09T21:58:04Z"}
