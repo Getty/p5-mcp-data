@@ -1,0 +1,32 @@
+---
+claimed_at: 2026-12-10T04:32:25Z
+claimed_by: p5-mcp-data
+class: standard
+completed: 2026-12-10T04:32:24Z
+created: 2026-12-10T03:50:32Z
+id: 40
+priority: high
+started: 2026-12-10T04:32:24Z
+status: done
+tags:
+- api
+- config
+title: Schreibsperre fuer mehrere Prozesse
+updated: 2026-12-10T04:32:25Z
+---
+
+Bauplan docs/superpowers/plans/2026-12-10-config-and-rest-api.md, Aufgabe 3. Entwurf docs/superpowers/specs/2026-12-10-config-and-rest-api-design.md, Fakten docs/research/rest-api.md. Owner: 'einfach loslegen mit dem sicheren Weg'.
+
+2026-12-10 04:00 k40 worker: baseline without lock, 2 procs x 200 record_create (no id) via call_tool on one dir: 262 files of 400, 138 ids handed to both processes, 138 lost writes. Implementing with_write_lock (YAML: flock LOCK_EX on <dir>/.lock) and the call_tool wrap.
+
+2026-12-10 04:01 k40 test-writer: t/backend-yaml-lock.t (7 subtests: scalar/list return, die passes through and frees lock, nested in-process keeps lock, second process blocks, dead holder frees lock, unopenable .lock dies without running code, .lock no type/no warning) and t/tools-concurrent.t (4x150 record_create without id; 2 processes record_update disjoint fields of one record), helper t/lib/MCP/Data/Test/Fork.pm. Red against HEAD lib: lock 7/7 (no with_write_lock); concurrent ~330-370 of 600 records lost, ~50 of 120 updates lost, 4 of 4 runs. Staged. Waiting for the worker's lib change.
+
+2026-12-10 04:02 k40 test-writer: against the worker's unstaged working tree, t/backend-yaml-lock.t fails 1 claim: an exception from the code must pass through unchanged. with_write_lock rethrows with 'croak $err', which appends ' at <caller> line N.' to a string error ('boom\n' comes back as 'boom\n at t/backend-yaml-lock.t line 75.'). 'die $err' keeps it. Error objects already pass. t/tools-concurrent.t green there.
+
+2026-12-10 04:12 Done: optional backend method with_write_lock($code) (role POD, OPTIONAL METHODS); YAML: flock LOCK_EX on <dir>/.lock by hand (not Path::Tiny locked, which goes on unlocked where flock is unsupported), dies without running the code when flock fails, re-entrant per object, released on return/die, exception rethrown unchanged (die, per test-writer), recreates a removed data dir before opening .lock (keeps old save_type mkpath behaviour; t/tools-search.t k35 subtest drops its tempdir). MCP::Data: tool spec key write_lock on type_define/type_delete/record_create/record_update/record_delete/record_search; call_tool runs the method inside with_write_lock when the backend can it. Search POD: lock is taken by MCP::Data. Proof: 2 procs x 200 record_create without id: with lock 400 files, 0 shared ids, 0 lost (4 runs); mutant without flock 219 files/181 lost, mutant without call_tool wrap 242/158 lost. prove -lr t PASS (26 files, 602 tests); dzil test in scratch clone of the index PASS. Not checked: NFS, macOS. Staged lib/MCP/Data.pm, Backend/YAML.pm, Role/Backend.pm, Search.pm.
+
+2026-12-10 04:20 k40 test-writer green: staged tree (git checkout-index into scratch) prove -lr t/backend-yaml-lock.t t/tools-concurrent.t PASS 10 of 10 runs (~55 s each); prove -lr t PASS on staged export (26 files, 585 tests, before the lock tests were counted there: 602 in repo) and in repo (Files=26, Tests=602); timeout 600 dzil test in a scratch clone with the staged diff applied: PASS (28 files, 613 tests). Mutant without the write_lock flags in MCP::Data: both concurrent subtests red (246 of 600 files, 54 updates lost). Fixed own test warning (refaddr instead of == on an overloaded error object), restaged.
+
+Review: bestanden (dzil 573, 5x stabil, Mutanten gefangen). Nacharbeit als k47.
+
+2026-12-10 04:32 Committed as e560fa6 (MCP::Data: writing tools serialized across processes by a write lock), with Changes entry; dzil test on HEAD + k40 diff in scratch clone PASS (26 files, 573 tests).
