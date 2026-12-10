@@ -16,6 +16,7 @@ use MCP::Data::TestHelper qw(
   plain
   tool_error
   tool_ok
+  tools_by_name
 );
 
 # Type tools over call_tool, plan Task 6 (k8) Step 1.
@@ -278,6 +279,18 @@ subtest 'ref_type to a type that does not exist yet' => sub {
   my ( $app ) = new_app();
   my $defined = tool_ok( $app, 'type_define', kontakt_definition(), 'kontakt refers to firma, which is missing' );
   is( $defined->{type}{fields}{firma}{ref_type}, 'firma', 'ref_type kept' );
+};
+
+# k29: a client on a server without an embedder sees embed on type_define but
+# no record_search; the description says embed only works with record_search.
+subtest 'type_define: embed says it needs an embedding engine and record_search' => sub {
+  my ( $app ) = new_app();
+  my $tools = tools_by_name($app);
+  ok( !exists $tools->{record_search}, 'no record_search on this server' );
+  my $embed = ( ( ( $tools->{type_define} // {} )->{inputSchema} // {} )->{properties} // {} )->{embed} // {};
+  my $text  = $embed->{description} // '';
+  like( $text, qr/\brecord_search\b/, 'embed names record_search' );
+  like( $text, qr/\bembedding\b/i,    'embed says an embedding engine is needed' );
 };
 
 done_testing;

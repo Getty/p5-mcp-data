@@ -177,11 +177,13 @@ A wrong value is refused with the field and the reason. `record_create` with
 `"born": "2023-02-30"` returns an error result (`isError`) with the text
 
 ```
-invalid_data: born: expected date, got "2023-02-30"
+invalid_data: 1 problem
 - born: expected date, got "2023-02-30"
 ```
 
-and a `company` that names no existing record gives `dangling_ref`.
+and a `company` that names no existing record gives `dangling_ref`. The first line is the
+code and the message, then one line per detail. When the message only repeats the details,
+it is replaced by their count, so each detail appears once.
 
 When you edit the files by hand, quote text that looks like a number: YAML reads
 `plz: 01234` as the number 1234. The details are in the documentation of

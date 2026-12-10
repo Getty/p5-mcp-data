@@ -299,7 +299,10 @@ sub _type_tool_specs {
         {
           name        => 'embed',
           kind        => 'list',
-          description => 'Field names whose text is used for similarity search.',
+          description => join( ' ',
+            'Field names whose text is used for similarity search with record_search.',
+            'Only has effect on a server with an embedding engine; only such a server offers record_search.',
+          ),
         },
       ],
     },
@@ -490,16 +493,18 @@ sub _build_server {
 
 # A domain error goes back as an isError result, never as a JSON-RPC error,
 # so the model sees what was wrong (docs/research/mcp-spec.md §1.4, §2.1 gap 2).
+# The text is "code: message", then one "- where: reason" line per detail. A
+# message that only joins the details gives way to their count, so each
+# detail is in the text once (k28).
 sub _tool_result {
   my ( $self, $tool, $res ) = @_;
   return $tool->structured_result( $res->{result} ) if $res->{ok};
   my $error = $res->{error};
-  my $text  = $error->{code}.': '.$error->{message};
-  for my $detail ( @{ $error->{details} } ) {
-    my $where = defined $detail->{field} ? $detail->{field} : $detail->{id};
-    $text .= "\n- ".( $where // '' ).': '.( $detail->{reason} // '' );
-  }
-  return $tool->text_result( $text, 1 );
+  my @lines = map { ( $_->{field} // $_->{id} // '' ).': '.( $_->{reason} // '' ) } @{ $error->{details} };
+  my $head  = @lines && $error->{message} eq join( '; ', @lines )
+    ? scalar(@lines).( @lines > 1 ? ' problems' : ' problem' )
+    : $error->{message};
+  return $tool->text_result( join( "\n", $error->{code}.': '.$head, map { '- '.$_ } @lines ), 1 );
 }
 
 #### Calling a tool
@@ -793,7 +798,7 @@ sub _tool_record_get {
   if ( my $err = $@ ) {
     croak $err unless blessed $err && $err->isa( $self->error_class );
     $self->_throw( unreadable_record =>
-      'record "'.$id.'" does not fit type "'.$type->name.'": '.$err->message, $err->details );
+      'record "'.$id.'" does not fit type "'.$type->name.'"', $err->details );
   }
   return $self->_record_result( $type, $id, $data );
 }
@@ -1154,10 +1159,14 @@ The next C<record_search> on the type catches the entry up.
 
 A tool that fails returns a result with C<isError: true> and one text block: the code
 and the message, then one line per detail, naming the field (or the record id) and the
-reason:
+reason. A message that only repeats the details is replaced by their number, so each
+detail appears once:
 
-  invalid_data: born: expected date, got "2023-02-30"
+  invalid_data: 1 problem
   - born: expected date, got "2023-02-30"
+
+  type_referenced: type "contact" refers to type "company"
+  - contact.company: ref_type is "company"
 
 There is no C<structuredContent> in an error result. L</call_tool> returns the same as a
 hash:

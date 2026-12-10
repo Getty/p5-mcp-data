@@ -28,12 +28,6 @@ sub setup {
   return ( $app, $backend, $dir );
 }
 
-# message and every details reason, for "the error names X"
-sub error_text {
-  my ( $error ) = @_;
-  return join "\n", $error->{message} // '', map { $_->{reason} // '' } @{ $error->{details} // [] };
-}
-
 sub detail_fields {
   my ( $error ) = @_;
   return [ map { $_->{field} // () } @{ $error->{details} // [] } ];
@@ -134,7 +128,7 @@ subtest 'record_get' => sub {
   path( $dir, 'kontakt', 'verfaelscht.yaml' )->spew_utf8("name: Grace\nalter: abc\n");
   my $error = tool_error( $app, 'record_get', { type => 'kontakt', id => 'verfaelscht' },
     'unreadable_record', 'hand-edited file with a wrong field type' );
-  like( error_text($error), qr/\balter\b/, 'the reason names the field' );
+  is_deeply( detail_fields($error), ['alter'], 'details name the field' );
 };
 
 subtest 'record_update' => sub {
