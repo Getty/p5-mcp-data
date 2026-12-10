@@ -254,6 +254,9 @@ L<MCP::Data> runs the code directly, and only one process should write to the st
 The method must release the lock when the code returns or dies and throw the code's
 exception on unchanged. A call inside the code (from the same object) must not wait for
 the lock it already holds. When it cannot take the lock it throws instead of running the
-code unlocked; L<MCP::Data> reports that as C<internal>.
+code unlocked; L<MCP::Data> reports that as C<internal>. A backend whose lock needs write
+access, as the C<.lock> file of L<MCP::Data::Backend::YAML> does, makes C<record_search>
+fail that way too on a store the process may only read, while the reading tools still
+work.
 
 =cut

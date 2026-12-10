@@ -53,6 +53,8 @@ Revision history for MCP-Data
     invalid_config, naming the field; options on the command line win over
     the file.
   - Several processes, such as the MCP server and a second one, may write
-    the same data directory: every writing tool runs under the backend's
-    optional with_write_lock, which the YAML backend holds as a lock on the
-    file .lock in the data directory.
+    the same data directory: every writing tool and record_search run under
+    the backend's optional with_write_lock, which the YAML backend holds as
+    a lock on the file .lock in the data directory. On a data directory the
+    server may only read, record_search fails with internal like the
+    writing tools; the reading tools still work.

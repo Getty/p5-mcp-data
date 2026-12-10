@@ -145,10 +145,12 @@ sub _lock_file {
   my $id = $backend->with_write_lock( sub { $backend->create_record( 'contact', undef, $data ) } );
 
 Runs the code under an exclusive C<flock> on the file C<.lock> in L</dir>, created when
-missing, and returns what the code returns, in the caller's context. Every process that
-writes to the directory through this method waits for the others, so two processes do
-not pick the same record id or overwrite each other's changes. L<MCP::Data> runs every
-writing tool inside it (L<MCP::Data::Role::Backend/with_write_lock>).
+missing, and returns what the code returns, in the caller's context. A data directory
+removed since the backend was built is created again first, empty but for C<.lock>.
+Every process that writes to the directory through this method waits for the others, so
+two processes do not pick the same record id or overwrite each other's changes.
+L<MCP::Data> runs every writing tool, and C<record_search>, inside it
+(L<MCP::Data::Role::Backend/with_write_lock>).
 
 The lock is released when the code returns or dies; an exception of the code is thrown
 on. A call inside the code of another one on the same object runs its code at once,
@@ -156,9 +158,17 @@ without locking again. Two backend objects on one directory in one process exclu
 other like two processes, so the code of one must not call the other.
 
 Throws, without running the code, when the lock cannot be taken, for instance on a file
-system without C<flock>: no write runs unlocked. C<flock> is advisory: a person editing
-files by hand, or a program that does not take the lock, is not held back. Over NFS it
-depends on the server's lock support.
+system without C<flock>: no write runs unlocked. It throws too when C<.lock> cannot be
+opened for writing: on a data directory the process may only read, unless a writable
+C<.lock> is already there, and when C<.lock> itself is read-only. Since L<MCP::Data> runs
+C<record_search> inside this method as well, that tool then fails with C<internal> like
+the writing tools, while C<type_list>, C<type_get>, C<record_get> and C<record_query>
+still work.
+
+C<flock> is advisory: a person editing files by hand, or a program that does not take the
+lock, is not held back. Over NFS it depends on the server's lock support. A data
+directory on a network file system (NFS, SMB), and editing files by hand while a server
+writes, are not supported.
 
 =cut
 
@@ -574,6 +584,12 @@ sub _cosine {
       _type.yaml
       analytical.yaml
 
+C<new> creates the data directory; L</with_write_lock> creates C<.lock> on its first
+call, and the directory too when it was removed since C<new>. Removed while a server
+runs, the directory comes back empty but for C<.lock> at the next writing tool or
+C<record_search>; the reading tools do not create it, and C<type_list> fails with
+C<internal> until then.
+
 A directory is a type when its name is a valid type name and it holds a C<_type.yaml>.
 Files next to the type directories, C<.lock> among them, are passed over. In a type directory, a file is a record when it is named C<< <id>.yaml >> and C<< <id> >>
 is a valid record id; C<count_records> counts these files, readable or not. A file named
@@ -642,8 +658,9 @@ Every file is written to a temporary file in the same directory first and then r
 (C<spew_utf8> of L<Path::Tiny>), so an aborted write leaves the old file whole, and a
 reader sees either the old or the new file. The methods themselves take no lock; several
 processes can write to one directory when each runs its writes inside
-L</with_write_lock>, as L<MCP::Data> does. A write that fails (a full disk, no
-permission) is no domain error; L<MCP::Data> reports it as C<internal>.
+L</with_write_lock>, as L<MCP::Data> does; on a data directory the process may only
+read, that is what makes C<record_search> fail too (see there). A write that fails (a
+full disk, no permission) is no domain error; L<MCP::Data> reports it as C<internal>.
 
 =head2 Unreadable files
 

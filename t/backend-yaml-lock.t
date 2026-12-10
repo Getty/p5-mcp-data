@@ -149,6 +149,45 @@ subtest 'a second process waits while the first holds the lock' => sub {
     'the second process ran its code after the first released the lock' );
 };
 
+subtest 'after a die the next call locks again' => sub {
+  my $dir = tempdir;
+  can_ok( 'MCP::Data::Backend::YAML', 'with_write_lock' ) or return;
+  my $marks = tempdir;
+
+  # One backend object: its code dies once, then it takes the lock anew. Were
+  # the re-entry flag left set by the die, the new call would run its code
+  # without locking, and the second process would not have to wait.
+  my $first = start_child( sub {
+    my $backend = backend_on($dir);
+    eval { $backend->with_write_lock( sub { die "boom\n" } ) };
+    return 2 unless $@ eq "boom\n";
+    $backend->with_write_lock( sub {
+      $marks->child('first_holds')->touch;
+      hold_until( $marks->child('release') );
+      $marks->child('first_done')->touch;
+    } );
+    return 0;
+  } );
+  ok( wait_for( 10, sub { -e $marks->child('first_holds') } ), 'the first process is in its new call' );
+  ok( !lock_is_free($dir), 'the new call holds the lock file' );
+
+  my $second = start_child( sub {
+    backend_on($dir)->with_write_lock( sub {
+      $marks->child('second_got')->spew( -e $marks->child('first_done') ? 'after' : 'before' );
+    } );
+    return 0;
+  } );
+
+  ok( !wait_for( 1.5, sub { -e $marks->child('second_got') } ), 'the second process does not get the lock meanwhile' );
+  $marks->child('release')->touch;
+
+  my $status = wait_children( 15, $first, $second );
+  is( $status->{$first},  0, 'the first process finished' );
+  is( $status->{$second}, 0, 'the second process finished' );
+  is( ( -e $marks->child('second_got') ? $marks->child('second_got')->slurp : undef ), 'after',
+    'the second process ran its code after the first released the lock' );
+};
+
 subtest 'a lock held by a process that died is free' => sub {
   my $dir = tempdir;
   can_ok( 'MCP::Data::Backend::YAML', 'with_write_lock' ) or return;

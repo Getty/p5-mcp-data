@@ -283,6 +283,7 @@ After the AI defined `author` and `book` and stored a few records:
 
 ```
 data/
+  .lock
   author/
     _type.yaml
     0001.yaml
@@ -335,7 +336,21 @@ A file that cannot be read or no longer fits its type is an error for `record_ge
 ```
 
 Every file is written to a temporary file and renamed, so an aborted write leaves the old
-file whole. There are no locks: one server should write to a directory at a time.
+file whole. Several servers may write to one directory at the same time: each writing tool,
+and `record_search` (it updates the vector index), runs whole under an exclusive `flock`
+on the file `.lock` in the data directory, which the first of them creates. The reading
+tools take no lock. This has two consequences:
+
+- On a data directory the server may only read, `record_search` fails with `internal`
+  like the writing tools, because `.lock` cannot be opened for writing (unless a writable
+  `.lock` is already there); `type_list`, `type_get`, `record_get` and `record_query`
+  still work.
+- A data directory removed while a server runs comes back, empty but for `.lock`, at the
+  next writing tool or `record_search`. Until then `type_list` fails with `internal`.
+
+The lock is advisory and only holds between MCP::Data processes. A data directory on a
+network file system (NFS, SMB), and editing files by hand while a server writes, are not
+supported.
 
 ## Similarity search
 
@@ -455,7 +470,9 @@ It checks types, records, characters that mean something in YAML or JSON, name c
 
 On purpose, in this version:
 
-- **One writer.** No locks; one process should write to a data directory at a time.
+- **One machine.** Several processes may write to a data directory; a lock file keeps them
+  apart (see [The data directory](#the-data-directory)). Not on NFS or SMB, and not while
+  someone edits the files by hand.
 - **stdio only.** No HTTP transport, no authentication, no users or tenants.
 - **No joins, no OR.** A query covers one type; all conditions must hold.
 - **No ref check on delete.** Deleting a record leaves refs to it pointing to nothing.
