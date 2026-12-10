@@ -302,4 +302,128 @@ subtest 'every location form cut, text between locations kept' => sub {
   }
 };
 
+#### error text: relative locations, kept text (k25) ##########################
+
+subtest 'relative locations and other location forms cut, plain text kept' => sub {
+  my %case = (
+    'relative, no ending'           => [ "boom at bin/mcp-data line 3.\n",  'boom' ],
+    './x'                           => [ "boom at ./x line 3.\n",           'boom' ],
+    '../x/script'                   => [ "boom at ../x/script line 3.\n",   'boom' ],
+    '.pmc ending'                   => [ "boom at x/Foo.pmc line 3.\n",     'boom' ],
+    'message starts with a location' => [ "at /only.pm line 1.\n",          'unknown error' ],
+    'empty first line'              => [ "\n",                              'unknown error' ],
+    'folder name with " line N"'    => [ "boom at /tmp/x line 5 y/Foo.pm line 7.\n", 'boom' ],
+    'folder " line N", text after'  => [
+      "boom at /QZ/x line 5 y/Foo.pm line 7 during global destruction.\n", 'boom',
+    ],
+    'bare Foo.pmc'                  => [ "boom at Foo.pmc line 3.\n",       'boom' ],
+    'at host: kept whole'           => [
+      "unauthorized at host api.example: 401\n", 'unauthorized at host api.example: 401',
+    ],
+    'look at the docs: kept'        => [ "look at the docs\n", 'look at the docs' ],
+  );
+  for my $label ( sort keys %case ) {
+    my ( $raw, $want ) = @{ $case{$label} };
+    my $err = error_of { embedder_returning( sub { die $raw } )->embed('x') };
+    is code_of($err), 'embedding_failed', $label.': embedding_failed';
+    is blessed $err ? $err->message : '', 'embedding failed: '.$want, $label.': exact message';
+  }
+};
+
+#### error text: very long first line (k25) ###################################
+# The first line is cut to 2000 characters before any location is looked for,
+# so a line of hundreds of KB costs no more than one of 2000 characters.
+
+my $prefix = 'embedding failed: ';
+
+# The error of embed($text) on an engine that dies with $raw, or the plain
+# text "timed out after 30 s" (no MCP::Data::Error, so code_of fails) when the
+# hang guard fires. No wall-clock limit is asserted: 30 s only stops a hang.
+sub error_guarded {
+  my ( $raw ) = @_;
+  my $timed_out = 0;
+  local $SIG{ALRM} = sub { $timed_out = 1; die "timed out\n" };
+  alarm 30;
+  my $err = error_of { embedder_returning( sub { die $raw } )->embed('x') };
+  alarm 0;
+  return $timed_out ? 'timed out after 30 s' : $err;
+}
+
+subtest 'long first line, " at /a" without " line N": only the text before it' => sub {
+  # " at /a" looks like the start of a location but no " line N" ever follows;
+  # from the first such " at " to the end everything goes.
+  my $raw = ( 'x at /a line x' x 30_000 )."\n";
+  ok length $raw > 400_000, 'fixture: first line over 400 KB';
+  my $err = error_guarded($raw);
+  is code_of($err), 'embedding_failed', 'embedding_failed, no hang';
+  my $message = blessed $err ? $err->message : '';
+  ok $message eq $prefix.'x', 'only the text before the first " at /"'
+    or diag 'got '.length($message).' characters: '.substr( $message, 0, 60 ).'...';
+};
+
+subtest 'long first line ending in a location: cut, no path' => sub {
+  my $raw = ( 'x' x 400_000 )." at /home/secret/Foo.pm line 3.\n";
+  my $err = error_of { embedder_returning( sub { die $raw } )->embed('x') };
+  is code_of($err), 'embedding_failed', 'embedding_failed';
+  my $message = blessed $err ? $err->message : '';
+  ok length $message <= length($prefix) + 2000, 'message at most prefix + 2000 characters'
+    or diag length $message;
+  like $message, qr/\A\Q$prefix\Ex+\z/, 'only the x are left';
+  unlike $message, qr{/}, 'no "/"';
+  unlike $message, qr/secret/, 'no part of the path';
+};
+
+# Not in the card's decisions, added by the test writer: cutting the line at
+# 2000 characters must not leave the start of a location behind (" at /home/se"
+# has no " line N" left to be recognised by). Every cut point through the
+# location is tried, also through folder names that hold " line N" (k25
+# review 1). An alarm firing fails the case (code_of of a plain text).
+subtest 'cut at 2000 characters through a location leaves no part of its path' => sub {
+  for my $location (
+    ' at /home/secret/Foo.pm line 3.',
+    ' at /a line 5 b/F.pm line 3.',
+    ' at /QZ/my line notes/QZFoo.pm line 3.',
+  ) {
+    for my $lead ( 2000 - length($location) .. 1999 ) {
+      my $raw = ( 'y' x $lead ).$location." more text\n";
+      my $label = '"'.$location.'" cut after '.( 2000 - $lead ).' characters';
+      my $err = error_guarded($raw);
+      is code_of($err), 'embedding_failed', $label.': embedding_failed, no hang';
+      # the run of y holds no path; shortened, a failure shows only the rest
+      my $message = ( blessed $err ? $err->message : '' ) =~ s/y{10,}/y.../r;
+      unlike $message, qr{[/\\]}, $label.': no "/" or "\"';
+      unlike $message, qr/QZ|secret/, $label.': no part of the path';
+    }
+  }
+};
+
+subtest 'cut inside the line N of a folder named like "x line 5": no path' => sub {
+  my $raw = ( 'y' x 1968 )." at /QZ/x line 5 QZ/Foo.pm line 7.\n";
+  my $err = error_of { embedder_returning( sub { die $raw } )->embed('x') };
+  is code_of($err), 'embedding_failed', 'embedding_failed';
+  my $message = ( blessed $err ? $err->message : '' ) =~ s/y{10,}/y.../r;
+  unlike $message, qr{[/\\]}, 'no "/" or "\"';
+  unlike $message, qr/QZ/, 'no part of the path';
+};
+
+subtest '@INC list: cut through it, or with ")" in a directory: no path' => sub {
+  my $missing = q{Can't locate X.pm in @INC (you may need to install the X module)};
+  my %case = (
+    'list cut at 2000 characters' => $missing.' (@INC entries checked: '
+      .join( ' ', map { '/QZ/lib'.$_ } 1 .. 400 ).') at /QZ/E.pm line 3.'."\n",
+    'directory with ")"'          => $missing
+      .' (@INC contains: /QZ/a(1)/lib /QZ/b) at /QZ/c/E.pm line 3.'."\n",
+  );
+  my $raw_cut = $case{'list cut at 2000 characters'};
+  ok length $raw_cut > 3000 && index( $raw_cut, '(@INC' ) < 2000
+    && index( $raw_cut, ') at ' ) > 2000, 'fixture: the cut at 2000 lands inside the list';
+  for my $label ( sort keys %case ) {
+    my $err = error_of { embedder_returning( sub { die $case{$label} } )->embed('x') };
+    is code_of($err), 'embedding_failed', $label.': embedding_failed';
+    my $message = blessed $err ? $err->message : '';
+    unlike $message, qr{[/\\]}, $label.': no "/" or "\"' or diag $message;
+    unlike $message, qr/QZ/, $label.': no part of a directory';
+  }
+};
+
 done_testing;

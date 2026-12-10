@@ -724,4 +724,124 @@ subtest 'type without embed -> not_searchable' => sub {
   is code_of( error_of { $search->search( $firma, 'x', 10, undef ) } ), 'not_searchable';
 };
 
+#### error text: relative locations, kept text, long lines (k25) ##############
+
+subtest 'relative locations and other location forms cut, plain text kept' => sub {
+  my %case = (
+    'relative, no ending'           => [ "boom at bin/mcp-data line 3.\n",  'boom' ],
+    './x'                           => [ "boom at ./x line 3.\n",           'boom' ],
+    '../x/script'                   => [ "boom at ../x/script line 3.\n",   'boom' ],
+    '.pmc ending'                   => [ "boom at x/Foo.pmc line 3.\n",     'boom' ],
+    'message starts with a location' => [ "at /only.pm line 1.\n",          'unknown error' ],
+    'folder name with " line N"'    => [ "boom at /tmp/x line 5 y/Foo.pm line 7.\n", 'boom' ],
+    'folder " line N", text after'  => [
+      "boom at /QZ/x line 5 y/Foo.pm line 7 during global destruction.\n", 'boom',
+    ],
+    'bare Foo.pmc'                  => [ "boom at Foo.pmc line 3.\n",       'boom' ],
+    'at host: kept whole'           => [
+      "unauthorized at host api.example: 401\n", 'unauthorized at host api.example: 401',
+    ],
+    'look at the docs: kept'        => [ "look at the docs\n", 'look at the docs' ],
+  );
+  for my $label ( sort keys %case ) {
+    my ( $raw, $want ) = @{ $case{$label} };
+    my ( $data_dir, $backend ) = setup();
+    my ( $code, $message, $reasons ) = messages_of( search_failing_with( $backend, sub { die $raw } ) );
+    is $code, 'embedding_failed', $label.': search -> embedding_failed';
+    is $message, 'embedding the search text failed: '.$want, $label.': search, exact message';
+    is_deeply $reasons, [ ( 'embedding failed: '.$want ) x 3 ], $label.': sync, exact warnings'
+      or diag explain $reasons;
+  }
+};
+
+# messages_of, or ( 'timed out after 30 s' ) when the hang guard fires; that
+# code is no 'embedding_failed', so the case fails. No wall-clock limit is
+# asserted: 30 s only stops a hang. messages_of catches the search error
+# itself, so the alarm is set again after it fires: each later error text
+# gets 1 s more, at most.
+sub messages_guarded {
+  my ( $search ) = @_;
+  my $timed_out = 0;
+  local $SIG{ALRM} = sub { $timed_out = 1; alarm 1; die "timed out\n" };
+  alarm 30;
+  my @messages = eval { messages_of($search) };
+  alarm 0;
+  return $timed_out ? ( 'timed out after 30 s' ) : @messages;
+}
+
+subtest 'long first line: search and sync cut to 2000 characters, no path' => sub {
+  my %case = (
+    # " at /a" looks like the start of a location but no " line N" ever
+    # follows; from the first such " at " to the end everything goes. The
+    # hang guard covers the line that once took quadratic time.
+    'no location'        => [ ( 'x at /a line x' x 30_000 )."\n", qr/\Ax\z/, 1 ],
+    'ends in a location' => [ ( 'x' x 400_000 )." at /home/secret/Foo.pm line 3.\n", qr/\Ax+\z/, 0 ],
+  );
+  for my $label ( sort keys %case ) {
+    my ( $raw, $want, $guard ) = @{ $case{$label} };
+    my ( $data_dir, $backend ) = setup();
+    my $search = search_failing_with( $backend, sub { die $raw } );
+    my ( $code, $message, $reasons ) = $guard ? messages_guarded($search) : messages_of($search);
+    is $code, 'embedding_failed', $label.': search -> embedding_failed';
+    my $search_prefix = 'embedding the search text failed: ';
+    my $sync_prefix   = 'embedding failed: ';
+    $message //= '';
+    ok length $message <= length($search_prefix) + 2000,
+      $label.': search message at most prefix + 2000 characters' or diag length $message;
+    like $message =~ s/\A\Q$search_prefix\E//r, $want, $label.': search message: the expected engine text';
+    is ref $reasons eq 'ARRAY' ? scalar @$reasons : 0, 3, $label.': three sync warnings';
+    for my $reason ( ref $reasons eq 'ARRAY' ? @$reasons : () ) {
+      ok length $reason <= length($sync_prefix) + 2000,
+        $label.': sync warning at most prefix + 2000 characters' or diag length $reason;
+      like $reason =~ s/\A\Q$sync_prefix\E//r, $want, $label.': sync warning: the expected engine text';
+    }
+    if ( $label eq 'ends in a location' ) {
+      unlike $_, qr{/|secret}, $label.': no part of the path' for $message, @{ $reasons || [] };
+    }
+  }
+};
+
+# Search error and sync warnings for an embedder that dies with $raw: each is
+# an embedding_failed text with no "/", "\" and no part of a QZ or secret path.
+sub path_free_messages_ok {
+  my ( $raw, $label ) = @_;
+  my ( $data_dir, $backend ) = setup();
+  my ( $code, $message, $reasons ) =
+    messages_guarded( search_failing_with( $backend, sub { die $raw } ) );
+  is $code, 'embedding_failed', $label.': search -> embedding_failed, no hang';
+  is ref $reasons eq 'ARRAY' ? scalar @$reasons : 0, 3, $label.': three sync warnings';
+  for my $text ( $message // '', ref $reasons eq 'ARRAY' ? @$reasons : () ) {
+    # a run of y holds no path; shortened, a failure shows only the rest
+    my $short = $text =~ s/y{10,}/y.../r;
+    unlike $short, qr{[/\\]}, $label.': no "/" or "\"';
+    unlike $short, qr/QZ|secret/, $label.': no part of the path';
+  }
+}
+
+subtest 'cut at 2000 characters through a location: no part of its path' => sub {
+  for my $location (
+    ' at /home/secret/Foo.pm line 3.',
+    ' at /a line 5 b/F.pm line 3.',
+    ' at /QZ/my line notes/QZFoo.pm line 3.',
+  ) {
+    for my $lead ( 2000 - length($location) .. 1999 ) {
+      path_free_messages_ok( ( 'y' x $lead ).$location." more text\n",
+        '"'.$location.'" cut after '.( 2000 - $lead ).' characters' );
+    }
+  }
+  path_free_messages_ok( ( 'y' x 1968 )." at /QZ/x line 5 QZ/Foo.pm line 7.\n",
+    'cut inside the line N of a folder named like "x line 5"' );
+};
+
+subtest '@INC list: cut through it, or with ")" in a directory: no path' => sub {
+  my $missing = q{Can't locate X.pm in @INC (you may need to install the X module)};
+  my $raw_cut = $missing.' (@INC entries checked: '
+    .join( ' ', map { '/QZ/lib'.$_ } 1 .. 400 ).') at /QZ/E.pm line 3.'."\n";
+  ok length $raw_cut > 3000 && index( $raw_cut, '(@INC' ) < 2000
+    && index( $raw_cut, ') at ' ) > 2000, 'fixture: the cut at 2000 lands inside the list';
+  path_free_messages_ok( $raw_cut, 'list cut at 2000 characters' );
+  path_free_messages_ok( $missing.' (@INC contains: /QZ/a(1)/lib /QZ/b) at /QZ/c/E.pm line 3.'."\n",
+    'directory with ")"' );
+};
+
 done_testing;

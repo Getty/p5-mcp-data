@@ -163,16 +163,27 @@ sub _is_vector {
 
 sub error_text {
   my ( $self, $err ) = @_;
-  my ( $text ) = split /\n/, defined $err ? "$err" : '';    # first line, no stack trace
-  $text = '' unless defined $text;
-  $text =~ s/ \(\@INC (?:contains|entries checked):.*?\)//g;  # no @INC directories
+  my $text = defined $err ? "$err" : '';
+  my $nl   = index $text, "\n";
+  $text = substr $text, 0, $nl if $nl >= 0;    # first line, no stack trace
+  # Cut before any regex: the patterns below grow quadratic with the length.
+  # The leading space lets a location at the very start match " at ".
+  $text = ' '.substr $text, 0, 2000;
+  $text =~ s/ ?\(\@INC.*//;    # no @INC directories, even one with ")" in its name
   # Moo: " at reader X (defined at FILE line N) line M."
   $text =~ s/ at (?:(?! at )[^()])*? \(defined at .*? line \d+\)(?: line \d+)?\.?//g;
-  # every " at FILE line N.": FILE starts like a path or is a Perl file
-  $text =~ s{
-    \ at\ (?= [/\\] | [A-Za-z]:[/\\] | \(eval\ \d+\) | (?:(?!\ at\ ).)*?\.(?:pm|pl|t)\ line\ \d )
-    .*?\ line\ \d+\.?
-  }{}gx;
+  # A location starts at " at " before FILE: its first word has a "/" or "\", it starts
+  # with a drive "X:" or "(eval", or it is a Perl file.
+  my $at = qr{
+    \ at\ (?= [A-Za-z]: | \S*[/\\] | \(eval | (?:(?!\ at\ ).)*?\.(?:pm|pl|t|pmc)\ line\ \d )
+  }x;
+  # every " at FILE line N.": it ends at the first " line N" that no folder name can go
+  # on from (no "/", "\", word or space after it)
+  $text =~ s{ $at .*?\ line\ \d+(?![\w/\\ ]|\.[\w/\\]) \.? }{}gx;
+  # Safety net: a location start with no such end left (a folder named like "x line 5",
+  # a location the cut broke off) takes everything after it.
+  $text =~ s{ $at .* }{}x;
+  $text =~ s/\A //;
   return length $text ? $text : 'unknown error';
 }
 
@@ -181,17 +192,24 @@ sub error_text {
   my $text = MCP::Data::Embedder->error_text($@);    # "request failed: 401"
 
 Returns the first line of an error, fit to go to an AI client. Lines after the first are
-dropped, and so is the list of C<@INC> directories. Every location C<at FILE ... line N>
-is removed wherever it stands, where FILE starts like a path (C</>, C<\>, a drive letter
-such as C<C:\>, or C<(eval N)>) or is a relative file ending in C<.pm>, C<.pl> or C<.t>;
-so is Moo's C<at reader X (defined at FILE line N)>. Text after C<at> that is neither
-stays: C<unauthorized at host api.example: 401> comes back whole. A
-location runs from its C<at> to the first C<line N> after it, so a path-like word after
-C<at> takes everything up to a later location with it: from
-C<look at /docs please. Error at /x/J.pm line 3.> only C<look> is left. When in doubt it
-removes too much rather than too little. Text after a location, such as Perl's
-C<< , <$fh> line 3. >>, stays, and a relative file with another ending is not recognised
-as a location. Returns C<unknown error> when nothing is left.
+dropped, the first line is cut to 2000 characters, and everything from C<(@INC> to the
+end is dropped, so no C<@INC> directory comes through. Every location C<at FILE ... line N>
+is removed wherever it stands, also at the very start of the line, where the first word
+of FILE contains C</> or C<\> (C</x/Y.pm>, C<bin/mcp-data>, C<./x>, C<C:\x\run>), starts
+with a drive C<X:> or with C<(eval>, or FILE is a file ending in C<.pm>, C<.pmc>, C<.pl>
+or C<.t>; so is Moo's C<at reader X (defined at FILE line N)>. Text after C<at> that is
+none of these stays: C<unauthorized at host api.example: 401> and C<look at the docs>
+come back whole.
+
+A location runs from its C<at> to the first C<line N> that is followed by neither C</>,
+C<\>, a word nor a space, so a folder named like C<x line 5> goes with it. A location
+without such a C<line N> (a folder named like C<x line 5> before C<during global
+destruction>, a location the cut broke off) takes everything after it to the end. A
+path-like word after C<at> therefore takes everything up to a later location, or to the
+end, with it: from C<look at /docs please. Error at /x/J.pm line 3.> only C<look> is
+left. When in doubt it removes too much rather than too little. Text after a location,
+such as Perl's C<< , <$fh> line 3. >>, stays. Returns C<unknown error> when nothing is
+left.
 
 =cut
 

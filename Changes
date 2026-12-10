@@ -31,7 +31,8 @@ Revision history for MCP-Data
     backend cannot store vectors), indexes records on create and update
     and removes them on delete; an index failure comes back as a warning in
     the result, never as a failed write. An engine error reaches the client
-    as its first line, with every file location removed.
+    as its first line, cut to 2000 characters, with every file location
+    removed.
   - The mcp-data command runs the server over stdio on a YAML data
     directory (--dir); --embedding-engine, --embedding-model and
     --embedding-url set up the embedder.
