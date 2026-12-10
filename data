@@ -1,0 +1,30 @@
+---
+claimed_at: 2026-12-10T01:58:18Z
+claimed_by: p5-mcp-data
+class: standard
+completed: 2026-12-10T01:58:15Z
+created: 2026-12-10T01:39:04Z
+id: 28
+priority: medium
+started: 2026-12-10T01:58:15Z
+status: done
+tags:
+- ux
+- errors
+title: 'Fehlertext an den Client: Einzelheiten nicht doppelt'
+updated: 2026-12-10T01:58:18Z
+---
+
+Live-Test mit Claude Code (headless, nur die Werkzeuge von mcp-data): Jede Fehlermeldung mit Einzelheiten steht zweimal im Text, z.B. 'invalid_data: title: is required\n- title: is required'. Ursache: _tool_result in lib/MCP/Data.pm haengt die details als Liste an eine message, die sie schon per join enthaelt. Ziel: jede Einzelheit genau einmal; Code und Kopfzeile bleiben (z.B. 'invalid_data: 1 field is invalid' oder Kopf ohne Wiederholung, Entscheidung beim Worker, im Bericht begruenden). type_referenced und type_not_empty-Texte pruefen. Check: prove -lr t, dzil test.
+
+Schritt 1 Worker: _tool_result zaehlt statt zu wiederholen ('invalid_data: 1 problem' + Zeilen); 516/527 gruen. Schritt 2: Tests nach t/ (test-writer), README (doc-writer).
+
+Tests in t/tools-error-text.t (8 rot auf HEAD), README angepasst; prove 533, dzil 544 gruen. Review mit k29.
+
+Review 1: zurueck. unreadable_record (Data.pm ~800) haengt die verbundenen Einzelheiten an die Meldung, also doppelt. Entscheidung: Suffix weg, Meldung 'record "ID" does not fit type "T"', Einzelheiten nur als Zeilen. Worker + test-writer parallel.
+
+Fix Data.pm:801 (Kopf ohne Einzelheiten), Test unreadable_record rot->gruen, t/tools-record.t:137 auf details umgestellt; 537/548 gruen. Review 2.
+
+Review 2: bestanden (dzil 548, Mutant mit Suffix gefangen). Vektor-Fehler in YAML.pm sagen Aehnliches doppelt, kein Client erreicht sie: keine Karte.
+
+Committed in 5e9b57b together with k29; dzil test on a copy of HEAD: 548 tests, PASS.
