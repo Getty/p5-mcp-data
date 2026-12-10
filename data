@@ -1,0 +1,24 @@
+---
+claimed_at: 2026-12-10T04:55:09Z
+claimed_by: p5-mcp-data
+class: standard
+completed: 2026-12-10T04:55:08Z
+created: 2026-12-10T04:29:58Z
+id: 47
+priority: medium
+started: 2026-12-10T04:55:08Z
+status: done
+tags:
+- tests
+- docs
+title: 'Schreibsperre: Testluecken und Doku'
+updated: 2026-12-10T04:55:09Z
+---
+
+Aus k40 Review: (1) kein Test, dass record_search unter der Sperre laeuft (write_lock-Zeile entfernen bleibt gruen). (2) kein Test, dass das Wieder-Eintritts-Flag nach die zurueckgesetzt wird. (3) Doku: auf einem schreibgeschuetzten Datenverzeichnis scheitert record_search jetzt mit internal (.lock nicht anlegbar) - Entscheidung: so lassen, in POD und README nennen. (4) Doku: with_write_lock legt ein geloeschtes Datenverzeichnis wieder an (mit .lock). Check: prove -lr t, dzil test.
+
+Tests (t/tools-lock.t, Subtest in t/backend-yaml-lock.t; beide Mutanten tot, 3x stabil) und Doku (YAML.pm/Role POD, README) fertig. Review.
+
+Review: bestanden (dzil 617, Lock-Tests 5x stabil, beide Mutanten tot). Rest nach k37.
+
+2026-12-10 04:55 Committed as dc3024b (tests, POD, README, Changes lock entry extended). dzil test on fresh clone of dc3024b: Files=29, Tests=617, PASS.
