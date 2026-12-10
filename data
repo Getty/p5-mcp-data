@@ -1,0 +1,26 @@
+---
+claimed_at: 2026-12-10T02:07:40Z
+claimed_by: p5-mcp-data
+class: standard
+completed: 2026-12-10T02:07:40Z
+created: 2026-12-10T01:59:24Z
+id: 30
+priority: medium
+started: 2026-12-10T02:07:40Z
+status: done
+tags:
+- ux
+- tools
+title: 'Werkzeugbeschreibungen: Pflichtangaben und Verweise beim Loeschen'
+updated: 2026-12-10T02:07:40Z
+---
+
+Live-Test 2 (Claude Code, Sonnet): (1) Der Client hielt data bei record_create fuer optional: das Schema hat absichtlich kein required (sonst nackter -32602, docs/research/mcp-spec.md), aber die Parameterbeschreibungen sagen es auch nicht. Ziel: _input_schema setzt bei required-Parametern 'Required.' vor die Beschreibung (eine Stelle, alle Werkzeuge). (2) record_delete sagt nicht, was mit Verweisen auf den Datensatz passiert. Laut Entwurf (Nicht-Ziele) wird das nicht geprueft: die Beschreibung soll sagen, dass Verweise anderer Datensaetze bestehen bleiben. Check: prove -lr t, dzil test.
+
+Worker: _input_schema setzt 'Required. ' vor Pflichtparameter, record_delete nennt Verweise; 537/548 gruen. Schritt 2: Test nach t/ (test-writer).
+
+Test t/tools-list.t (4/5 rot auf HEAD), prove 542, dzil 553 gruen. Review.
+
+Review: bestanden (dzil 553, 5 von 6 Mutanten gefangen). Rest als k31.
+
+2026-12-10 02:07 Committed as 6451f3d; dzil test on a clone of HEAD: 553 green.
