@@ -1,0 +1,28 @@
+---
+claimed_at: 2026-12-10T05:11:59Z
+claimed_by: p5-mcp-data
+class: standard
+completed: 2026-12-10T05:11:58Z
+created: 2026-12-10T04:46:09Z
+id: 48
+priority: medium
+started: 2026-12-10T05:11:58Z
+status: done
+tags:
+- security
+- embedding
+title: 'error_text: Passwort mit rohem / ? # in URL'
+updated: 2026-12-10T05:11:59Z
+---
+
+Aus k45 Review 2: 'https://u:pa/QZ@h/x' bleibt ganz, 'https://u:pa?QZ@h/x' wird 'https://u:pa', 'https://h:QZ' bleibt. Regel: nach Entfernen von user:pass@ muss der Teil bis zum ersten / ein Host plus optional :Ziffern sein, sonst [path]; ein @ irgendwo nach dem Schema vor ?/# entfernt alles bis zum letzten @. Dazu Test gegen Mutant m15 (Satzzeichen nach behaltener URL: 'https://h/x.' und '(https://h/x)'). Check: prove -lr t, dzil test, Mutanten rev-k45/mut2.
+
+Fertig: @ bis zum letzten vor ?/# entfernt, Rest muss Host[:Port][/Pfad] sein, sonst [path]. Fuzz 8220 -> 0 Leaks, 6 Mutanten tot. Restgrenze: rein numerisches Passwort vor rohem ?/# sieht wie Port aus (POD). Review.
+
+Review 1: zurueck. (1) Test 'https://u:1234@' am Wortende -> '[path]@' (Mutant m14). (2) POD: Benutzername ohne ':' vor rohem ?/# bleibt wie ein Host; ein @ im URL-Pfad aendert den gezeigten Host (npm @scope) - Entscheidung: so lassen, dokumentieren.
+
+Runde 2: Test https://u:1234@ (m14 tot), POD (a) Benutzername ohne : und (b) @ im Pfad. Review 2.
+
+Review 2: bestanden (dzil 640, 18/19 Mutanten tot, mI aequivalent).
+
+Committed as 2d6d0a3 (Embedder.pm, t/embedder.t, Changes). dzil test on a fresh clone of 2d6d0a3: PASS, 31 files, 640 tests.
