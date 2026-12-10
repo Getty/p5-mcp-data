@@ -253,12 +253,17 @@ sub _annotations {
 
 # Parameters get a description only: a type or required list in the schema
 # would make MCP::Server answer a bare -32602 instead of a tool result the
-# model can correct (docs/research/mcp-spec.md §1.4, §2.1 gap 1).
+# model can correct (docs/research/mcp-spec.md §1.4, §2.1 gap 1). So a
+# required parameter says so in its description (k30).
 sub _input_schema {
   my ( $self, $spec ) = @_;
   return {
     type       => 'object',
-    properties => { map { $_->{name} => { description => $_->{description} } } @{ $spec->{parameters} } },
+    properties => {
+      map {
+        $_->{name} => { description => ( $_->{required} ? 'Required. ' : '' ).$_->{description} }
+      } @{ $spec->{parameters} }
+    },
   };
 }
 
@@ -401,7 +406,10 @@ sub _record_tool_specs {
     },
     {
       name        => 'record_delete',
-      description => 'Delete a record by type and id.',
+      description => join( ' ',
+        'Delete a record by type and id.',
+        'Refs of other records that refer to it are not checked and stay: they point to nothing.',
+      ),
       annotations => $self->_annotations( destructiveHint => 1 ),
       method      => '_tool_record_delete',
       parameters  => [ $type_param, $id_param ],

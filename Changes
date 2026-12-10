@@ -22,8 +22,10 @@ Revision history for MCP-Data
     record_update, record_delete and record_query for records; failures come
     back as tool results with an error code and one line per detail, each
     detail once (a message that only repeats them gives their count, e.g.
-    "invalid_data: 1 problem"). type_delete refuses a type that other types
-    refer to and names every one of them. A type whose stored
+    "invalid_data: 1 problem"). The description of every required parameter
+    starts with "Required.". type_delete refuses a type that other types
+    refer to and names every one of them; record_delete leaves refs from
+    other records in place and says so. A type whose stored
     definition cannot be read gives unreadable_type; type_list and
     type_delete skip it and name it in their warnings.
   - Optional embedding through a Langertha engine (MCP::Data::Embedder) and
