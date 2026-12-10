@@ -220,14 +220,16 @@ sub _path_word {
   # The URL is read before the punctuation at the end is set aside: the "@" of
   # "https://user:password@" would go with it.
   if ( my ( $scheme, $rest ) = substr( $word, $start ) =~ m{\A(https?://)([^?#]*)}i ) {
-    $rest =~ s{\A[^/]*\@}{};    # user:password@
+    # user:password@, up to the last "@": a password may hold a raw "/" (k48)
+    my $at = rindex $rest, '@';
+    $rest = substr $rest, $at + 1 if $at >= 0;
     my $rest_end = length $rest;
     $rest_end-- while $rest_end > 0 && substr( $rest, $rest_end - 1, 1 ) =~ /[^\w\/\\]/;
     $rest = substr $rest, 0, $rest_end;
-    return substr( $word, 0, $start ).'[path]'.substr( $word, $end )
-      unless $rest =~ m{\A\w};    # no host: "https:///home/x"
+    # A host, an optional ":port" and a path: "https:///home/x" has no host, and
+    # "https://u:pa" (the rest of "u:pa?word@h") has no port (k48).
     return substr( $word, 0, $start ).$scheme.$rest.substr( $word, $end )
-      if $rest =~ m{\A[\w.\-~:/\@%+]*\z};
+      if $rest =~ m{\A\w[\w.\-]*(?::\d+)?(?:/[\w.\-~:/%+]*)?\z};
   }
   return $word unless $core =~ m{[/\\]};
   return substr( $word, 0, $start ).'[path]'.substr( $word, $end );
@@ -267,11 +269,22 @@ C<cache/>, C<data-/-x>, C<file=/>). So a model name such as C<nomic-ai/nomic-emb
 becomes C<[path]> too. The punctuation around the path stays:
 C<cannot open "/x/key": No such file> comes back as
 C<cannot open "[path]": No such file>. A word that as a whole is an C<http://> or
-C<https://> URL, made of letters, digits and C<. - _ ~ : / @ % +> only, stays, without
-its C<user:password@> and without everything from C<?> or C<#>:
-C<https://me:pw@api.example/v1?key=k> comes back as C<https://api.example/v1>. A URL
-with anything else in it, such as C<"https://h/"/x/k>, or with no host left once the
-C<user:password@> is gone, such as C<https:///x/k> or C<https://me:pw@>, is a path. Words are split at
+C<https://> URL stays, without everything from the first C<?> or C<#> and without
+everything up to the last C<@> before that, so a C<user:password@> goes even when the
+password holds a C</>:
+C<https://me:pw@api.example/v1?key=k> comes back as C<https://api.example/v1>, and
+C<https://me:p/w@api.example/v1> as C<https://api.example/v1>. What is left must be a
+host (letters, digits, C<. - _>), an optional C<:port> of digits and an optional path
+made of letters, digits and C<. - _ ~ : / % +>; anything else is a path. So C<"https://h/"/x/k>,
+C<https:///x/k> and C<https://me:pw@> (no host), C<https://h:pw> (a port that is not
+digits) and C<https://me:p?w@api.example/v1> (C<?> ends the URL before the C<@>, which
+leaves C<me:p>) are paths. A password of digits only before a C</>, C<?> or C<#>
+cannot be told from a port: of C<https://me:123?w@h> C<https://me:123> is left, and a
+user name without C<:> before a raw C<?> or C<#> stays, read as a host: of
+C<https://me?w@h> C<https://me> is left. An C<@> in the path of a URL counts as the end
+of a user part as well, so the host shown changes, but nothing is shown that was not in the
+URL's path already: C<https://registry.npmjs.org/@scope/pkg> comes back as C<https://scope/pkg>.
+Words are split at
 white space, so of a path with spaces in it each part that looks like a path is
 replaced, and a part between two spaces stays: of C</x/my secret notes/k>
 C<[path] secret [path]> is left.

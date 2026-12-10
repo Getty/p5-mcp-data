@@ -45,8 +45,9 @@ Revision history for MCP-Data
     the YAML parser reaches the client as its first line, cut to 2000
     characters (the word the cut breaks off dropped), with every file
     location removed and every word holding a / or \ shown as [path]; only
-    a word that is a whole http(s) URL with a host stays, without
-    user:password@, query or fragment.
+    a word that is a whole http(s) URL stays, reduced to host, optional
+    port and path, so a user:password@ never reaches the client, even with
+    a raw /, ? or # in the password.
   - The mcp-data command runs the server over stdio on a YAML data
     directory (--dir); --embedding-engine, --embedding-model and
     --embedding-url set up the embedder. --config FILE reads a YAML

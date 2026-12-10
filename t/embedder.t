@@ -602,6 +602,36 @@ subtest 'gaps after k35: exact message' => sub {
   }
 };
 
+#### error text: raw "/", "?", "#" in a URL password (k48) ####################
+# A kept URL loses everything up to the last "@", even when the password holds
+# a raw "/"; a raw "?" or "#" before the "@" makes the word a path. What is
+# left before the first "/" must be a host with an optional ":digits" port,
+# else the word is a path.
+
+subtest 'k48: password with raw "/", "?", "#"; host and port; punctuation' => sub {
+  my %case = (
+    '(a) "/" in the password'  => [ "GET https://u:pa/QZ\@h/x failed\n", 'GET https://h/x failed' ],
+    # a raw "?" or "#" before the "@": the word is a path, not rebuilt as a URL
+    '(b) "?" in the password'  => [ "GET https://u:pa?QZ\@h/x failed\n", 'GET [path] failed' ],
+    '(c) "#" in the password'  => [ "GET https://u:pa#QZ\@h/x failed\n", 'GET [path] failed' ],
+    '(d) port not digits'      => [ "GET https://h:QZ failed\n",          'GET [path] failed' ],
+    '(d) digit port kept'      => [ "GET https://h:8080/x failed\n",      'GET https://h:8080/x failed' ],
+    # m14 (k48 review 1): a digit password at the word end is no port
+    '(d) digit userinfo at the end' => [ "bad URL https://u:1234\@ here\n", 'bad URL [path]@ here' ],
+    # m15 (k45 review 2): the punctuation after a kept URL stays outside it
+    '(e) "." after a kept URL' => [ "see https://h/x.\n",                 'see https://h/x.' ],
+    '(e) kept URL in "(...)"'  => [ "see (https://h/x)\n",                'see (https://h/x)' ],
+  );
+  for my $label ( sort keys %case ) {
+    my ( $raw, $want ) = @{ $case{$label} };
+    my $err = error_of { embedder_returning( sub { die $raw } )->embed('x') };
+    my $msg = blessed $err ? $err->message : '';
+    is code_of($err), 'embedding_failed', $label.': embedding_failed';
+    is $msg, $prefix.$want, $label.': exact message';
+    unlike $msg, qr/QZ|1234/, $label.': no "QZ" or "1234" left';
+  }
+};
+
 subtest '(4) the word the cut at 2000 characters breaks off is dropped' => sub {
   my $lead = 'y ' x 999;    # 1998 characters
   my %case = (
