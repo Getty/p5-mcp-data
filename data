@@ -1,0 +1,25 @@
+---
+claimed_at: 2026-12-10T03:38:24Z
+claimed_by: p5-mcp-data
+class: standard
+completed: 2026-12-10T03:38:24Z
+created: 2026-12-10T03:09:16Z
+id: 33
+priority: medium
+started: 2026-12-10T03:38:24Z
+status: done
+tags:
+- docs
+title: 'README.md: schoen und vollstaendig'
+updated: 2026-12-10T03:38:24Z
+---
+
+Wunsch des Inhabers: eine schoene README. Leser: wer MCP::Data zum ersten Mal sieht (AI-Client-Nutzer, Perl-Entwickler, Backend-Autor). Jede Aussage gegen den Code pruefen, jedes Beispiel wirklich laufen lassen. Check: Beispiele ausgefuehrt, prove -lr t, dzil test.
+
+2026-12-10 03:09 doc-writer: read lib/, bin/mcp-data, Test::Backend, design non-goals and both live client reports; next: run every README example in a scratch dir, then rewrite README.md
+
+2026-12-10 03:19 Done: README.md rewritten (490 lines, staged with git add). Every example ran in a scratch dir: bin/mcp-data over stdio JSON-RPC (initialize, notifications/initialized, tools/list, tools/call) for types, records, queries, errors, hand-edited files, type_incompatible, type_referenced, numeric id 1984 and 1, next id 1985 after 1984; --help/--version/exit 1 and 2; record_search via --embedding-engine Ollama on an unreachable URL (warning, embedding_failed, not_searchable) and via the Perl API with a toy embedder (scores, _index.yaml, re-embed after hand edit). Built and installed the tarball in a scratch clone (dzil build, cpanm -L): mcp-data --version prints 0.001. claude mcp add syntax checked only against 'claude mcp add --help', not executed. prove -lr -It/lib t: All tests successful, Files=22, Tests=545 (run on the tree with the parallel POD edits in lib/). Note: the built dist ships a generated README, not README.md.
+
+Review: bestanden (60+ Aussagen geprueft). Kleinkorrekturen L1-L3 eingearbeitet (vom Hauptagenten gelesen). Commit.
+
+Committed in 9ebfcad (with k34); dzil test on a clone of cb4db94: PASS, 24 files, 556 tests
