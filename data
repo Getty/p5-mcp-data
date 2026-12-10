@@ -1,0 +1,26 @@
+---
+claimed_at: 2026-12-10T01:58:22Z
+claimed_by: p5-mcp-data
+class: standard
+completed: 2026-12-10T01:58:22Z
+created: 2026-12-10T01:39:05Z
+id: 29
+priority: low
+started: 2026-12-10T01:58:22Z
+status: done
+tags:
+- ux
+- docs
+title: 'type_define: embed beschreiben, wenn es keine Suche gibt'
+updated: 2026-12-10T01:58:22Z
+---
+
+Live-Test: Der Client sah den Parameter embed bei type_define, aber kein Werkzeug record_search (Server ohne Embedder) und wusste nicht, wozu embed dient. Ziel: die Beschreibung von embed sagt, dass es erst mit einem Server mit Embedding-Engine (record_search) wirkt; ggf. ohne Embedder ein Hinweis im Ergebnis. Entscheidung beim Worker. Check: prove -lr t, dzil test.
+
+Worker: nur Beschreibung von embed geaendert; Test kommt mit k28 nach t/.
+
+Test in t/tools-type.t (rot auf HEAD). Review mit k28.
+
+Review: bestanden; wird mit k28 committet.
+
+Committed in 5e9b57b together with k28; dzil test on a copy of HEAD: 548 tests, PASS.
