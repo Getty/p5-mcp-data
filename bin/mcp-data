@@ -102,8 +102,12 @@ A YAML configuration file, checked as described in L<MCP::Data::Config>. From it
 program takes C<dir> and C<embedding> (C<engine>, C<model>, C<url>); an option on the
 command line wins over the same setting in the file, each on its own, so
 C<--embedding-model> can change the model of the engine the file names. A relative
-C<dir> in the file is taken from the directory of the file. C<schema> and C<types> are
-read and checked, but not used yet. C<api> is for the REST server and is checked here
+C<dir> in the file is taken from the directory of the file. C<schema> and C<types> go
+to L<MCP::Data/schema> and L<MCP::Data/protected_types>: at start each type of C<types>
+is created in the data directory or brought to its definition, and is protected from the
+AI afterwards; with C<schema: locked> the AI cannot define or delete types at all. A
+stored type whose records do not fit its definition in the file stops the program with
+status 1. C<api> is for the REST server and is checked here
 too, so a missing C<*_env> variable stops this program as well. A file that cannot be
 read or does not pass the check ends the program with status 2 and one line per problem
 on stderr; no line holds a key or a password.
@@ -167,6 +171,8 @@ if ( defined $opt{config} ) {
 # Options on the command line win, each on its own, over the file.
 my $dir = $opt{dir} // ( $config ? $config->dir : undef );
 usage_error('--dir is required') unless defined $dir && length $dir;
+# Messages about the directory name where it came from.
+my $dir_source =defined $opt{dir} ? '--dir '.$dir : 'dir '.$dir.' of --config '.$opt{config};
 
 my %embedding = $config && $config->embedding ? %{ $config->embedding } : ();
 for my $key (qw( engine model url )) {
@@ -192,17 +198,32 @@ elsif ( defined $embedding{model} || defined $embedding{url} ) {
 
 my $backend = eval { MCP::Data::Backend::YAML->new( dir => $dir ) };
 unless ($backend) {
-  print STDERR 'mcp-data: cannot use --dir '.$dir.': '.$@;
+  print STDERR 'mcp-data: cannot use '.$dir_source.': '.$@;
   exit 1;
 }
 
-my $server = MCP::Data->new(
-  backend => $backend,
-  $embedder ? ( embedder => $embedder ) : (),
-  # k39: $config->schema and $config->types are read and checked by --config
-  # but not passed on yet; they go here as schema and protected_types once
-  # MCP::Data takes them.
-)->server;
+# new brings the types of the file into the directory; one it cannot bring
+# there (stored records that do not fit) stops the program with the reasons.
+my $data = eval {
+  MCP::Data->new(
+    backend => $backend,
+    $embedder ? ( embedder => $embedder ) : (),
+    $config ? ( schema => $config->schema, protected_types => $config->types ) : (),
+  );
+};
+unless ($data) {
+  my $err = $@;
+  if ( blessed $err && $err->isa('MCP::Data::Error') ) {
+    print STDERR 'mcp-data: cannot use '.$dir_source.': '.$err->code.': '.$err->message."\n";
+    print STDERR '- '.( $_->{field} // $_->{id} // '' ).': '.( $_->{reason} // '' )."\n" for @{ $err->details || [] };
+  }
+  else {
+    print STDERR 'mcp-data: cannot use '.$dir_source.': '.$err;
+  }
+  exit 1;
+}
+
+my $server = $data->server;
 $server->log->handle( \*STDERR );
 $server->to_stdio;
 
@@ -255,7 +276,9 @@ not always known.
 =head1 EXIT STATUS
 
 0 when stdin closes, and after C<--help> or C<--version>. 1 when the data directory
-cannot be used; the message goes to stderr. 2 for a wrong command line: an unknown
+cannot be used, also when a type of the C<--config> file cannot be brought to its
+definition there (such as C<type_incompatible>); the message, and one line per problem,
+go to stderr. 2 for a wrong command line: an unknown
 option, an argument that is no option, a missing C<--dir>, C<--embedding-model> or
 C<--embedding-url> without C<--embedding-engine>, and an embedding engine that cannot be
 set up; the message and the usage go to stderr. 2 as well for a C<--config> file that

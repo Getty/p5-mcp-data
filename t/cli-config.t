@@ -244,4 +244,108 @@ subtest 'a %directive line with a secret: not on stderr' => sub {
   }
 };
 
+# k39: schema and types from the file reach MCP::Data (plan Aufgabe 2): with
+# schema: locked tools/list has no type_define / type_delete, and a type from
+# types: is created and protected.
+subtest 'schema: locked and types: from the file' => sub {
+  my $tmp  = tempdir;
+  my $data = $tmp->child('data');
+  my $file = write_config($tmp, <<"YAML");
+dir: $data
+schema: locked
+types:
+  buch:
+    description: Ein Buch
+    fields:
+      titel: { type: string, required: true }
+YAML
+  my $input = encode_json({
+    jsonrpc => '2.0',
+    id      => 1,
+    method  => 'tools/list',
+    params  => { _meta => {%META} },
+  })."\n"
+    .call_line(2, type_get => { name => 'buch' })
+    .call_line(3, type_define => { name => 'notiz', fields => { text => { type => 'string' } } })
+    .call_line(4, record_create => { type => 'buch', data => { titel => 'Momo' } });
+
+  my $run = run_bin($input, '--config', "$file");
+  ok( $run->{finished}, 'process ends' );
+  is( $run->{exit}, 0, 'exit code 0' ) or diag $run->{err};
+  my %res = map { $_->{id} => $_ } grep { ref $_ eq 'HASH' && defined $_->{id} }
+    map { eval { decode_json($_) } } split /\n/, $run->{out};
+
+  my %tool = map { $_->{name} => 1 } @{ ( $res{1}{result} // {} )->{tools} // [] };
+  ok( $tool{type_get} && $tool{record_create}, 'tools/list answered with the reading and record tools' )
+    or diag $run->{out};
+  ok( !$tool{type_define}, 'tools/list has no type_define' );
+  ok( !$tool{type_delete}, 'tools/list has no type_delete' );
+
+  my $type = ( ( $res{2}{result} // {} )->{structuredContent} // {} )->{type} // {};
+  is( $type->{name}, 'buch', 'type_get: the configured type exists' ) or diag $run->{out};
+  ok( $type->{protected}, 'type_get: the configured type is protected' );
+  ok( -f $data->child('buch', '_type.yaml'), 'the type is stored in the dir' );
+
+  # Not offered, so unknown to the protocol: -32602 (docs/research/mcp-spec.md).
+  ok( $res{3} && ( $res{3}{error} || ( $res{3}{result} // {} )->{isError} ), 'type_define: refused' )
+    or diag $run->{out};
+  ok( !-e $data->child('notiz'), 'no notiz type stored' );
+
+  ok( ( $res{4}{result} && !$res{4}{result}{isError} ), 'record_create in the configured type works' )
+    or diag $run->{out};
+};
+
+# { relative path => bytes } of every file under $dir.
+sub files_of {
+  my ( $dir ) = @_;
+  my %files;
+  $dir->visit( sub { $files{ $_->relative($dir).'' } = $_->slurp_raw if $_->is_file }, { recurse => 1 } );
+  return \%files;
+}
+
+# k39: configured types whose stored records do not fit: exit 1, one line per
+# problem on stderr ("- type/id: reason"), nothing in the directory changed.
+subtest 'types: whose stored records do not fit: exit 1, the reasons, files unchanged' => sub {
+  my $tmp  = tempdir;
+  my $data = $tmp->child('data');
+  my $open = write_config($tmp, 'dir: '.$data."\n");
+  my $fill = join '',
+    map {
+      my ( $id, $type ) = @$_;
+      call_line($id, ( $id <= 2 ? 'type_define' : 'record_create' ) => ( $id <= 2
+        ? { name => $type, fields => { titel => { type => 'string', required => JSON::MaybeXS::true } } }
+        : { type => $type, data => { titel => 'T'.$id } } ));
+    } [ 1, 'buch' ], [ 2, 'heft' ], [ 3, 'buch' ], [ 4, 'buch' ], [ 5, 'heft' ];
+  my $setup = run_bin($fill, '--config', "$open");
+  is( $setup->{exit}, 0, 'setup: types and records stored' ) or diag $setup->{err};
+  is( scalar( () = $setup->{out} =~ /"isError":true/g ), 0, 'setup: no tool failed' ) or diag $setup->{out};
+
+  my $before = files_of($data);
+  ok( scalar( grep { m{\A(?:buch|heft)/[0-9]+\.yaml\z} } keys %$before ) == 3, 'setup: three record files' )
+    or diag( join ', ', sort keys %$before );
+
+  my $stricter = <<"YAML";
+dir: $data
+types:
+YAML
+  $stricter .= "  $_:\n    fields:\n      titel: { type: string, required: true }\n      isbn: { type: string, required: true }\n"
+    for qw( buch heft );
+  my $strict = $tmp->child('strict');
+  $strict->mkpath;
+  my $file = write_config($strict, $stricter);
+
+  my $run = run_bin('', '--config', "$file");
+  ok( $run->{finished}, 'process ends' );
+  is( $run->{exit}, 1, 'exit code 1' ) or diag $run->{err};
+  is( $run->{out}, '', 'stdout empty' );
+  like( $run->{err}, qr/type_incompatible/, 'stderr carries the code' );
+  my @lines = grep { /\A- / } split /\n/, $run->{err};
+  is_deeply( [ sort map { m{\A- ([^:]+):} ? $1 : $_ } @lines ], [qw( buch/0001 buch/0002 heft/0001 )],
+    'one "- type/id:" line per record that does not fit' ) or diag $run->{err};
+  like( $_, qr/isbn/, 'the reason names the field: '.$_ ) for @lines;
+  unlike( $run->{err}, qr/\Q$data\E\//, 'no file path below the data directory on stderr' );
+
+  is_deeply( files_of($data), $before, 'every file in the data directory as before' );
+};
+
 done_testing;

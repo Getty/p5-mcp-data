@@ -110,6 +110,58 @@ embedder's own methods; a broken embedder shows up on the first embedding.
 
 =cut
 
+has schema => (
+  is      => 'ro',
+  default => 'open',
+);
+
+=attr schema
+
+Optional, C<open> (the default) or C<locked>. With C<locked> the AI cannot change the
+set of types: C<type_define> and C<type_delete> are left out of L</tool_specs>, and
+L</call_tool> answers them with C<schema_locked>. Types then come only from
+L</protected_types> or from definitions an operator puts into the backend. Anything else
+makes C<new> throw C<invalid_argument> with field C<schema>.
+
+=cut
+
+has protected_types => (
+  is      => 'ro',
+  default => sub { {} },
+);
+
+=attr protected_types
+
+Optional, default empty. A hash of type name to type definition, the form
+C<type_define> takes; C<name> may be left out, and when given it must be the key:
+
+  protected_types => {
+    book => { fields => { title => { type => 'string', required => 1 } } },
+  }
+
+C<new> brings each of these types to its definition in the backend: a missing type is
+created, one with another definition is replaced under the rules of C<type_define>, so
+its stored records must fit (L</type_define>); an equal one is left alone. All types are
+checked before anything is written, inside the backend's
+L<MCP::Data::Role::Backend/with_write_lock> when it has one. When a type cannot be
+brought to its definition, C<new> throws the error C<type_define> would give for it
+(C<type_incompatible>, C<unreadable_type>) and changes nothing; when several cannot, the
+error of the first by name, with the messages of all joined by C<;> and the details of
+all, a record id then written C<type/id>. When the backend dies while writing, the types
+written so far are put back, a replaced one to its old definition, a new one deleted, and
+C<new> throws the backend's error as it is; a step of that rollback that fails too is
+written to stderr.
+
+Afterwards the types are protected (L</is_protected>): C<type_define> and C<type_delete>
+on them give C<type_protected>, C<type_list> and C<type_get> show them with
+C<"protected": true>. Their records stay free to change. A value that is no hash, or a
+definition that is wrong, makes C<new> throw C<invalid_argument> with one detail per
+problem, its field the path as in L<MCP::Data::Config>, such as
+C<protected_types.book.fields.title> for a field and C<protected_types.book.embed> for a
+key of the definition.
+
+=cut
+
 has server => (
   is       => 'lazy',
   init_arg => undef,
@@ -127,6 +179,13 @@ a C<server> passed there is ignored.
 
 # The tool table: a list of specs, see tool_specs.
 has _tools => (
+  is       => 'lazy',
+  init_arg => undef,
+);
+
+# The protected types as MCP::Data::Type objects, by name; built and checked
+# by BUILD.
+has _protected => (
   is       => 'lazy',
   init_arg => undef,
 );
@@ -214,10 +273,160 @@ sub BUILD {
   $self->_throw( invalid_argument => 'backend: must do MCP::Data::Role::Backend',
     [ { field => 'backend', reason => 'must do MCP::Data::Role::Backend' } ] )
     unless blessed $backend && $backend->DOES('MCP::Data::Role::Backend');
-  return unless defined $self->embedder;
-  my $reason = 'needs a backend that does '.$self->vectors_role;
-  $self->_throw( invalid_argument => 'embedder: '.$reason, [ { field => 'embedder', reason => $reason } ] )
-    unless $self->_backend_does_vectors;
+  if ( defined $self->embedder ) {
+    my $reason = 'needs a backend that does '.$self->vectors_role;
+    $self->_throw( invalid_argument => 'embedder: '.$reason, [ { field => 'embedder', reason => $reason } ] )
+      unless $self->_backend_does_vectors;
+  }
+  my @details = (
+    defined $self->schema && !ref $self->schema && $self->schema =~ /\A(?:open|locked)\z/
+      ? () : { field => 'schema', reason => 'must be open or locked' },
+    $self->_protected_type_problems,
+  );
+  $self->_throw( invalid_argument => join( '; ', map { $_->{field}.': '.$_->{reason} } @details ), \@details )
+    if @details;
+  $self->_with_write_lock( sub { $self->_sync_protected_types } ) if %{ $self->_protected };
+}
+
+# One { field, reason } per problem of protected_types, each named by its path.
+sub _protected_type_problems {
+  my ( $self ) = @_;
+  my $types = $self->protected_types;
+  return { field => 'protected_types', reason => 'must be a hash of type name to definition' }
+    unless ref $types eq 'HASH';
+  my @details;
+  for my $name ( sort keys %$types ) {
+    my ( $def, $path ) = ( $types->{$name}, 'protected_types.'.$name );
+    if ( ref $def ne 'HASH' ) {
+      push @details, { field => $path, reason => 'must be a type definition' };
+      next;
+    }
+    if ( exists $def->{name} && !( defined $def->{name} && !ref $def->{name} && $def->{name} eq $name ) ) {
+      push @details, { field => $path.'.name', reason => 'must be the type name "'.$name.'" or left out' };
+      next;
+    }
+    next if eval { $self->type_class->from_definition( { %$def, name => $name } ); 1 };
+    my $err = $@;
+    croak $err unless blessed $err && $err->isa('MCP::Data::Error');
+    if ( $err->code eq 'invalid_name' ) {
+      push @details, { field => $path, reason => 'type name must match ^[a-z][a-z0-9_]{0,63}$' };
+      next;
+    }
+    # The type class names a field problem by the field name alone and a problem
+    # of the definition by its key, so a field called embed looks like the key
+    # embed. A check of the fields alone tells which problems are the fields',
+    # as MCP::Data::Config does it.
+    my %of_field;
+    if ( ref $def->{fields} eq 'HASH' && %{ $def->{fields} } ) {
+      eval { $self->type_class->from_definition( { name => $name, fields => $def->{fields} } ) };
+      my $fields_err = $@;
+      $of_field{ $_->{field}."\0".$_->{reason} }++
+        for blessed $fields_err && $fields_err->isa('MCP::Data::Error') ? @{ $fields_err->details // [] } : ();
+    }
+    for my $problem ( @{ $err->details // [] } ) {
+      my $key = $problem->{field}."\0".$problem->{reason};
+      my $of_field = $of_field{$key} && $of_field{$key}--;
+      push @details, { field => $path.( $of_field ? '.fields.' : '.' ).$problem->{field}, reason => $problem->{reason} };
+    }
+  }
+  return @details;
+}
+
+sub _build__protected {
+  my ( $self ) = @_;
+  my $types = $self->protected_types;
+  return { map { $_ => $self->type_class->from_definition( { %{ $types->{$_} }, name => $_ } ) } keys %$types };
+}
+
+# Brings every protected type to its definition: all are checked first, as
+# type_define would check them, and only when none fails is anything written.
+sub _sync_protected_types {
+  my ( $self ) = @_;
+  my $json = JSON->new->canonical(1)->convert_blessed(1);
+  my ( @save, @failed );
+  for my $name ( sort keys %{ $self->_protected } ) {
+    my $type = $self->_protected->{$name};
+    my $ok = eval {
+      my $stored = $self->backend->load_type($name);
+      if ( !$stored ) {
+        push @save, [ $type, undef ];
+      }
+      elsif ( $json->encode( $stored->to_definition ) ne $json->encode( $type->to_definition ) ) {
+        $self->_check_existing_records($type);
+        push @save, [ $type, $stored ];
+      }
+      1;
+    };
+    next if $ok;
+    my $err = $@;
+    croak $err unless blessed $err && $err->isa('MCP::Data::Error');
+    push @failed, [ $name, $err ];
+  }
+  croak $failed[0][1] if @failed == 1;
+  if (@failed) {
+    $self->_throw(
+      $failed[0][1]->code,
+      join( '; ', map { $_->[1]->message } @failed ),
+      [ map {
+        my $name = $_->[0];
+        map { defined $_->{id} ? { %$_, id => $name.'/'.$_->{id} } : $_ } @{ $_->[1]->details // [] }
+      } @failed ],
+    );
+  }
+  my @done;
+  for my $step (@save) {
+    push @done, $step;
+    next if eval { $self->backend->save_type( $step->[0] ); 1 };
+    my $err = $@;
+    $self->_roll_back_protected( reverse @done );
+    # die, not croak: the backend's exception goes on unchanged, a text one too.
+    die $err;
+  }
+  return;
+}
+
+# After a failed save: each type tried so far gets its stored definition back,
+# one that was new is deleted. A step that fails goes to stderr only, as it may
+# name a path; the rest still run.
+sub _roll_back_protected {
+  my ( $self, @steps ) = @_;
+  for my $step (@steps) {
+    my ( $type, $stored ) = @$step;
+    next if eval {
+      if ($stored) {
+        $self->backend->save_type($stored);
+      }
+      elsif ( eval { $self->backend->load_type( $type->name ) } ) {
+        $self->backend->delete_type( $type->name );
+      }
+      1;
+    };
+    my $text = ''.$@;
+    $text .= "\n" unless $text =~ /\n\z/;
+    print STDERR 'mcp-data: rollback of protected type "'.$type->name.'" failed: '.$text;
+  }
+  return;
+}
+
+sub is_protected {
+  my ( $self, $name ) = @_;
+  return defined $name && !ref $name && $self->_protected->{$name} ? 1 : 0;
+}
+
+=method is_protected
+
+  my $yes = $data->is_protected('book');
+
+Returns 1 when the type of that name is one of L</protected_types>, else 0. The type
+tools ask only this, so a subclass can protect types from another source by overriding
+it.
+
+=cut
+
+# The tools that change the set of types, absent while the schema is locked.
+sub _schema_tool {
+  my ( $self, $name ) = @_;
+  return defined $name && !ref $name && ( $name eq 'type_define' || $name eq 'type_delete' ) ? 1 : 0;
 }
 
 sub _backend_does_vectors {
@@ -240,8 +449,9 @@ sub _build__search {
 # Later cards add their specs here, and only here.
 sub tool_specs {
   my ( $self ) = @_;
+  my $locked = $self->schema eq 'locked';
   return (
-    $self->_type_tool_specs,
+    ( grep { !( $locked && $self->_schema_tool( $_->{name} ) ) } $self->_type_tool_specs ),
     $self->_record_tool_specs,
     $self->_search ? $self->_search_tool_specs : (),
   );
@@ -251,8 +461,9 @@ sub tool_specs {
 
   my @specs = $data->tool_specs;
 
-Returns the tools this server offers: the four type tools, the five record tools and,
-when search is active, C<record_search>. Each is a hash:
+Returns the tools this server offers: the four type tools (only C<type_list> and
+C<type_get> when L</schema> is C<locked>), the five record tools and, when search is
+active, C<record_search>. Each is a hash:
 
 =over 4
 
@@ -343,6 +554,7 @@ sub _type_tool_specs {
         'integer, number, boolean or date) and ref (with ref_type, the name of the type it points to).',
         'A field is optional unless it has required: true.',
         'Replacing a definition fails with type_incompatible when existing records would not fit it.',
+        'Protected types (protected: true in type_list) cannot be redefined.',
       ),
       annotations => $self->_annotations( idempotentHint => 1 ),
       method      => '_tool_type_define',
@@ -373,7 +585,8 @@ sub _type_tool_specs {
     {
       name        => 'type_list',
       description => join( ' ',
-        'List the data types with their description and number of records.',
+        'List the data types with their description and number of records;',
+        'protected: true marks a type the server set: its records can change, its definition cannot.',
         'Returns types and warnings (types whose stored definition cannot be read; they are not listed).',
       ),
       annotations => $self->_annotations( readOnlyHint => 1, idempotentHint => 1 ),
@@ -390,7 +603,8 @@ sub _type_tool_specs {
     {
       name        => 'type_delete',
       description => join( ' ',
-        'Delete a data type. Only a type without records that no other type refers to with ref_type.',
+        'Delete a data type. Only a type without records that no other type refers to with ref_type,',
+        'and not a protected one.',
         'Another type whose stored definition cannot be read is skipped in that check and named in warnings',
         '(present only then).',
       ),
@@ -585,6 +799,8 @@ sub call_tool {
   my ( $self, $name, $args ) = @_;
   my $result;
   my $ok = eval {
+    $self->_throw( schema_locked => 'the schema is locked, '.$name.' is not available' )
+      if $self->schema eq 'locked' && $self->_schema_tool($name);
     my $spec = $self->_tool_spec($name)
       // $self->_throw( unknown_tool => 'no tool '.$self->_show($name) );
     my $checked = $self->_check_arguments( $spec, $args );
@@ -614,8 +830,9 @@ Runs one tool by name with a hash of arguments (undef counts as an empty hash), 
 L</server> does for each C<tools/call>, and never dies. Returns
 C<< { ok => 1, result => {...} } >> with the result described under L</TOOLS>, or
 C<< { ok => 0, error => { code, message, details } } >> as described under L</ERRORS>.
-A name that is no tool of L</tool_specs> gives the code C<unknown_tool>, arguments that
-are no hash give C<invalid_argument>. The text of an C<internal> error goes to stderr.
+A name that is no tool of L</tool_specs> gives the code C<unknown_tool>, but
+C<type_define> and C<type_delete> on a server whose L</schema> is C<locked> give
+C<schema_locked>; arguments that are no hash give C<invalid_argument>. The text of an C<internal> error goes to stderr.
 
 =cut
 
@@ -738,8 +955,16 @@ sub _record_id {
 
 #### Type tools
 
+sub _refuse_protected {
+  my ( $self, $name, $what ) = @_;
+  $self->_throw( type_protected => 'type "'.$name.'" is protected, it cannot be '.$what )
+    if $self->is_protected($name);
+  return;
+}
+
 sub _tool_type_define {
   my ( $self, $args ) = @_;
+  $self->_refuse_protected( $args->{name}, 'redefined' );
   my $type = $self->type_class->from_definition($args);
   $self->_check_existing_records($type) if $self->backend->load_type( $type->name );
   $self->backend->save_type($type);
@@ -784,6 +1009,7 @@ sub _tool_type_list {
       name        => $name,
       description => $type->description,
       records     => $self->backend->count_records($name),
+      $self->is_protected($name) ? ( protected => JSON->true ) : (),
     };
   }
   return {
@@ -794,11 +1020,18 @@ sub _tool_type_list {
 
 sub _tool_type_get {
   my ( $self, $args ) = @_;
-  return { type => $self->_known_type( $args->{name} )->to_definition };
+  my $type = $self->_known_type( $args->{name} );
+  return {
+    type => {
+      %{ $type->to_definition },
+      $self->is_protected( $type->name ) ? ( protected => JSON->true ) : (),
+    },
+  };
 }
 
 sub _tool_type_delete {
   my ( $self, $args ) = @_;
+  $self->_refuse_protected( $args->{name}, 'deleted' );
   my $name = $self->_known_type( $args->{name} )->name;
   my $count = $self->backend->count_records($name);
   $self->_throw( type_not_empty => 'type "'.$name.'" still has '.$count.' record(s)' ) if $count;
@@ -1073,7 +1306,9 @@ L<MCP::Data::Backend::YAML>, names no stored record and does not count. A ref fi
 checked only for its form here, not for whether its target exists.
 
 C<unreadable_type> when the stored definition of the type to replace cannot be read; it
-is not replaced, so that file has to be fixed by hand.
+is not replaced, so that file has to be fixed by hand. C<type_protected> for a type of
+L</protected_types>, before its definition is checked. Not offered when L</schema> is
+C<locked>.
 
 Result: C<< { "type": <definition> } >>, the definition as stored.
 
@@ -1087,13 +1322,15 @@ No arguments. Result:
 One entry in C<types> per type, in the order of the backend's C<type_names> (sorted by
 name, as L<MCP::Data::Role::Backend/type_names> asks); C<description> is C<null> for a
 type without one,
-C<records> is the number of records. A type whose stored definition cannot be read
+C<records> is the number of records. A type of L</protected_types> has
+C<"protected": true> as well; the key is absent for every other type. A type whose stored definition cannot be read
 (C<unreadable_type> from the backend) is left out of C<types> and named in C<warnings>,
 with the type name as C<id>. C<warnings> is always present, often empty.
 
 =head2 type_get
 
-Argument: C<name> (text, required). Result: C<< { "type": <definition> } >>;
+Argument: C<name> (text, required). Result: C<< { "type": <definition> } >>, for a type
+of L</protected_types> with C<"protected": true> added to the definition;
 C<unknown_type> for a type that does not exist, C<unreadable_type> for one whose stored
 definition cannot be read.
 
@@ -1109,6 +1346,9 @@ A type whose own stored definition cannot be read is C<unreadable_type> and is n
 deleted. Another type whose definition cannot be read is skipped in the check for refs
 and named in C<warnings> as C<< { "id": "other_type", "reason": ... } >>; its refs are not
 seen.
+
+C<type_protected> for a type of L</protected_types>, before anything else is checked.
+Not offered when L</schema> is C<locked>.
 
 Result: C<< { "deleted": "<name>" } >>, plus C<warnings> when another type was skipped.
 
@@ -1299,7 +1539,8 @@ The codes, with the tools that return them:
 Every tool: an argument is unknown, missing or of the wrong form (L</Arguments>). From
 L</call_tool> also when the arguments are no hash; through the protocol L<MCP::Server>
 refuses those itself. C<new> throws it for a L</backend> that does not do
-L<MCP::Data::Role::Backend> and for an L</embedder> on a backend without vectors.
+L<MCP::Data::Role::Backend>, for an L</embedder> on a backend without vectors, and for a
+wrong L</schema> or L</protected_types>, then with one detail per problem of the two.
 
 =item C<invalid_name>
 
@@ -1315,11 +1556,23 @@ C<type_define>: the definition is wrong.
 
 =item C<type_incompatible>
 
-C<type_define>: stored records do not fit the new definition.
+C<type_define>: stored records do not fit the new definition. C<new> throws it, as it
+does C<unreadable_type>, for a type of L</protected_types> it cannot bring to its
+definition.
 
 =item C<type_not_empty>, C<type_referenced>
 
 C<type_delete>: the type still has records, or another type refers to it.
+
+=item C<type_protected>
+
+C<type_define>, C<type_delete>: the type is one of L</protected_types>.
+
+=item C<schema_locked>
+
+C<type_define>, C<type_delete> through L</call_tool> when L</schema> is C<locked>. Through
+the protocol the two tools are not listed, and L<MCP::Server> answers a call to them as
+to any unknown tool.
 
 =item C<invalid_data>
 

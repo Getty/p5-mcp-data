@@ -80,7 +80,8 @@ and from L<MCP::Data> for the C<limit> of C<record_search>.
 =item C<invalid_argument>
 
 A caller passed something of the wrong form. From L<MCP::Data> for a tool argument, and
-from C<new> for an embedder with a backend that stores no vectors; from
+from C<new> for an embedder with a backend that stores no vectors and for a wrong
+C<schema> or C<protected_types>; from
 L<MCP::Data::Embedder/from_options> for an engine that is misnamed, missing or cannot be
 set up; from a backend for a method argument of the wrong form, such as a vector of the
 wrong length.
@@ -127,6 +128,17 @@ No tool has the given name. From L<MCP::Data/call_tool>.
 
 A stored record does not fit a new definition, a type to delete still has records or is
 referred to, a ref target does not exist. From L<MCP::Data>.
+
+=item C<schema_locked>
+
+The schema is locked, so types can be neither defined nor deleted. From
+L<MCP::Data/call_tool> for C<type_define> and C<type_delete> when
+L<MCP::Data/schema> is C<locked>.
+
+=item C<type_protected>
+
+The type is protected and can be neither redefined nor deleted. From L<MCP::Data> for
+C<type_define> and C<type_delete> on a type of L<MCP::Data/protected_types>.
 
 =item C<internal>
 
