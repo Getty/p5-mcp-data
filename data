@@ -1,0 +1,26 @@
+---
+claimed_at: 2026-12-10T02:12:17Z
+claimed_by: p5-mcp-data
+class: standard
+completed: 2026-12-10T02:12:16Z
+created: 2026-12-10T02:06:49Z
+id: 31
+priority: low
+started: 2026-12-10T02:12:16Z
+status: done
+tags:
+- tests
+- docs
+title: 'tools/list: doppeltes Required. abfangen, POD Arguments nennt es'
+updated: 2026-12-10T02:12:17Z
+---
+
+Aus k30 Review: (1) t/tools-list.t vergleicht mit 'Required. '.Beschreibung, faengt also nicht, wenn eine Beschreibung selbst schon mit 'Required.' beginnt (Mutant m4: 'Required. Required. Type name.'). Zusicherung ergaenzen: kein Text beginnt mit 'Required. Required.' (test-writer). (2) POD =head2 Arguments in lib/MCP/Data.pm (~919) sagt nicht, dass Pflichtparameter in der Beschreibung mit 'Required.' beginnen (doc-writer). Check: prove -lr t, dzil test.
+
+Test (test-writer) und POD (doc-writer) parallel, getrennte Dateien.
+
+Test (m4 rot, 20 Fehler) und POD fertig; 542/553 gruen. Review.
+
+Review: bestanden (dzil 553, m4 gefangen).
+
+Committed as 7a85e9c; dzil test on clean clone of HEAD: 553 tests, PASS.
