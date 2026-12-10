@@ -65,20 +65,33 @@ Reads and checks the configuration file of C<mcp-data>, a YAML mapping:
     openapi: true                # default true
     swagger_ui: false            # default false
 
-Every key is optional. The check is strict, so that a typo shows at start: an unknown
-key, a value of the wrong kind, a type definition that L<MCP::Data::Type/from_definition>
-rejects, a key or password given both directly and through C<*_env>, a C<*_env> variable
-that is not set or empty, an C<access> other than C<read> or C<write>, and a name used
-twice among C<keys> and C<users> together all throw an L<MCP::Data::Error> with code
+Every top-level key is optional. C<schema>, C<types> and C<api> set to C<null> count as
+not given; C<dir> and C<embedding> set to C<null> are refused. Inside the
+sections, C<embedding> needs C<engine>, and each entry of C<keys> and C<users> needs
+C<name>, C<access> and its secret.
+
+The check is strict, so that a typo shows at start: an unknown key, a value of the wrong
+kind, a type definition that L<MCP::Data::Type/from_definition> rejects, an C<embedding>
+section without C<engine>, a key or password given both directly and through C<*_env> or
+not at all, a C<*_env> variable that is not set or empty, an C<access> other than
+C<read> or C<write>, a C<name> that is empty or holds a control character, a C<users>
+name with a C<:> (it could not be sent through HTTP Basic), and a name used twice among
+C<keys> and C<users> together all throw an L<MCP::Data::Error> with code
 C<invalid_config>. Its C<details> hold one C<< { field => ..., reason => ... } >> per
-problem, all problems of the configuration in one go; C<field> is the path in the file,
-such as C<api.keys[1].key_env>, C<types.author.fields.name> for a field definition or
-C<types.author.embed> for a key of the type definition; a problem of the file itself has
-C<file>. No message ever holds a key or a password, and a YAML syntax error names only
-line and column, never the text of the line.
+problem, all problems of the configuration in one go; its C<message> is those problems
+as C<field: reason>, joined by C<;>. C<field> is the path in the file, such as
+C<api.keys[1].key_env>, C<api.keys[1]> for a problem of the whole entry,
+C<types.author.fields.name> for a field definition or C<types.author.embed> for a key of
+the type definition; a problem of the file itself has C<file>. No message ever holds a
+key or a password, and a YAML syntax error names only line and column, never the text of
+the line.
 
 A secret given through C<key_env> or C<password_env> is read from the environment when
 the object is built; L</api> holds it as C<key> or C<password>, like one given directly.
+
+This class only reads and checks. What the values do is up to the program: C<mcp-data>
+passes C<schema> and C<types> to L<MCP::Data/schema> and L<MCP::Data/protected_types>,
+which create the types at start and protect them from the AI.
 
 =cut
 
@@ -485,7 +498,8 @@ sub _throw {
 
 =seealso
 
-L<mcp-data> (option C<--config>), L<MCP::Data::Type>, L<MCP::Data::Error>
+L<mcp-data> (option C<--config>), L<MCP::Data/schema>, L<MCP::Data/protected_types>,
+L<MCP::Data::Type>, L<MCP::Data::Error>
 
 =cut
 

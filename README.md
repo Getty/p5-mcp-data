@@ -17,7 +17,7 @@ which an AI defines simple data types, stores records of them and queries them.
 MCP::Data is not on CPAN yet. Install it from a checkout, as described below.
 
 **Contents:** [Quick start](#quick-start) · [Command line](#command-line) ·
-[Tools](#tools) · [Types and fields](#types-and-fields) ·
+[Configuration](#configuration) · [Tools](#tools) · [Types and fields](#types-and-fields) ·
 [Records and references](#records-and-references) · [Queries](#queries) ·
 [Errors](#errors) · [The data directory](#the-data-directory) ·
 [Similarity search](#similarity-search) · [Using it from Perl](#using-it-from-perl) ·
@@ -78,7 +78,8 @@ To build an installable distribution instead, run `dzil build` with
 
 | Option | Meaning |
 |---|---|
-| `--dir DIR` | Required. The data directory, created with its parents if missing. |
+| `--config FILE` | A YAML configuration file, see [Configuration](#configuration). Options on the command line win over it. |
+| `--dir DIR` | Required, unless the configuration file names `dir`. The data directory, created with its parents if missing. |
 | `--embedding-engine NAME` | A Langertha engine such as `OpenAI` or `Ollama`; switches on `record_search`. |
 | `--embedding-model MODEL` | The embedding model; without it the engine's default. Needs `--embedding-engine`. |
 | `--embedding-url URL` | The engine's endpoint, for example a local Ollama. Needs `--embedding-engine`. |
@@ -86,9 +87,127 @@ To build an installable distribution instead, run `dzil build` with
 
 stdout carries only protocol messages; everything else, including the full text of
 unexpected errors, goes to stderr. The program ends when stdin closes. Exit status: 0 on
-a normal end and after `--help` or `--version`, 1 when the data directory cannot be used,
-2 for a wrong command line, an embedding engine that cannot be set up included
-(`mcp-data: --embedding-engine: invalid_argument: no Langertha engine "Nope" installed`).
+a normal end and after `--help` or `--version`, 1 when the data directory cannot be used
+(also when its records do not fit a type of the configuration file), 2 for a wrong command
+line, an embedding engine that cannot be set up included
+(`mcp-data: --embedding-engine: invalid_argument: no Langertha engine "Nope" installed`),
+and for a configuration file that cannot be read or does not pass its check.
+
+## Configuration
+
+Instead of options, or beside them, the server can take a YAML file:
+
+```sh
+mcp-data --config /home/me/mcp-data.yaml
+claude mcp add data -- mcp-data --config /home/me/mcp-data.yaml
+```
+
+A file is the way to give the AI types it cannot change. A complete example:
+
+```yaml
+# mcp-data.yaml: every key is optional
+
+# The data directory. A relative path is taken from the folder of this file,
+# not from the folder the client starts the server in.
+dir: data
+
+# open (the default): the AI may define and delete types of its own.
+# locked: the AI works with the types below and cannot add or delete any.
+schema: locked
+
+# Types the server creates at start and protects: the AI can store, change and
+# delete their records, but cannot change or delete the types. A definition is
+# what type_define takes; the key is the type name.
+types:
+  author:
+    description: People who write books
+    fields:
+      name: { type: string, required: true }
+      born: { type: date }
+  book:
+    description: Books I have read
+    embed: [ title ]                             # used by record_search
+    fields:
+      title:  { type: string, required: true }
+      year:   { type: integer }
+      author: { type: ref, ref_type: author }    # the id of an author record
+      tags:   { type: list, items: string }
+
+# The same as --embedding-engine, --embedding-model and --embedding-url.
+# Leave the section out and there is no record_search.
+embedding:
+  engine: Ollama
+  url: http://localhost:11434
+  model: nomic-embed-text
+```
+
+Give the file itself with an absolute path in a client configuration, as with `--dir`.
+
+**Options win.** An option on the command line overrides the same setting in the file,
+each on its own: `--dir` replaces `dir`, and `--embedding-model` changes the model of the
+engine the file names.
+
+**`schema: locked`.** The AI is not offered `type_define` and `type_delete` at all; its
+`tools/list` holds `type_list`, `type_get` and the record tools (and `record_search` with
+an embedding engine). It can read every type and work with the records, but the set of
+types is what the file and the data directory hold. With `schema: open`, the default, the
+AI defines types as without a file.
+
+**Protected types.** At every start, each type under `types` is created in the data
+directory if it is missing, brought to the definition in the file if it differs, and left
+alone if it is equal. Afterwards the AI cannot change or delete it, whatever `schema`
+says: `type_define` and `type_delete` on it give
+
+```
+type_protected: type "book" is protected, it cannot be redefined
+```
+
+and `type_list` and `type_get` show it with `"protected": true`. Its records are as free
+as any other. A type you take out of the file stays in the data directory as an ordinary
+type, which the AI may change again.
+
+**Records that do not fit.** Changing a type in the file follows the rules of
+`type_define`: the stored records must fit the new definition, nothing is converted. All
+types are checked before anything is written. If a record does not fit, the server does
+not start; it exits with status 1, writes one line per problem to stderr and changes
+nothing in the data directory, not even the types that would fit:
+
+```
+mcp-data: cannot use dir /home/me/data of --config /home/me/mcp-data.yaml: type_incompatible: 1 existing record(s) of type "author" do not fit the new definition; 1 existing record(s) of type "book" do not fit the new definition
+- author/lem: country: is required
+- book/0001: year: expected date, got "1961"
+```
+
+Fix the records by hand or the definition in the file, then start again. Should writing
+fail half-way (a full disk), the types already written are put back as they were.
+
+**A wrong file.** The file is checked strictly, so that a typo shows at start: unknown
+keys, wrong values and wrong type definitions stop the server with status 2, every
+problem on its own line, named by its path in the file:
+
+```
+mcp-data: --config /home/me/mcp-data.yaml: invalid_config
+- schema: must be open or locked
+- types.book.fields.title: unknown type "text", expected one of boolean, date, integer, list, number, ref, string
+- api.keys[0].key_env: environment variable MCP_DATA_KEY_REPORTING is not set
+```
+
+**Secrets.** The file has one more section, `api`, with the keys and users of the coming
+REST server; `mcp-data` itself does not use it but checks it too. A key or password can be
+written into the file, or named by an environment variable with `key_env` or
+`password_env`, so the file holds no secret:
+
+```yaml
+api:
+  keys:
+    - name: reporting
+      key_env: MCP_DATA_KEY_REPORTING   # the key is in this variable
+      access: read
+```
+
+A variable that is not set, or empty, stops the server as a wrong file does. No error
+message ever shows a key or a password. Every key is described in
+[MCP::Data::Config](lib/MCP/Data/Config.pm).
 
 ## Tools
 
@@ -96,10 +215,10 @@ The tools are fixed. What the AI creates are types, not new tools.
 
 | Tool | Does |
 |---|---|
-| `type_define` | Creates a type, or replaces its definition if every stored record still fits. |
+| `type_define` | Creates a type, or replaces its definition if every stored record still fits. Not offered with `schema: locked`. |
 | `type_list` | Names, descriptions and record counts of all types. |
 | `type_get` | The definition of one type. |
-| `type_delete` | Deletes a type that has no records and that no other type refers to. |
+| `type_delete` | Deletes a type that has no records and that no other type refers to. Not offered with `schema: locked`. |
 | `record_create` | Stores a record, under a given id or the next free number. |
 | `record_get` | Reads one record. |
 | `record_update` | Changes some fields of a record; `null` removes a field. |
@@ -269,6 +388,7 @@ invalid_filter: 3 problems
 | `invalid_type` | `type_define`: the definition is wrong |
 | `type_incompatible` | `type_define`: stored records do not fit the new definition |
 | `type_not_empty`, `type_referenced` | `type_delete`: the type has records, or another type refers to it |
+| `type_protected` | `type_define`, `type_delete`: the type comes from the [configuration file](#configuration) |
 | `invalid_data` | the record does not fit its type |
 | `dangling_ref` | a ref names a type or record that does not exist |
 | `record_exists` | `record_create`: the id is taken |
@@ -485,6 +605,7 @@ On purpose, in this version:
 The full reference is the POD in the modules (`perldoc` after installing):
 
 - [mcp-data](bin/mcp-data): options, environment, client configuration
+- [MCP::Data::Config](lib/MCP/Data/Config.pm): every key of the configuration file
 - [MCP::Data](lib/MCP/Data.pm): every tool with its arguments and results, references, errors
 - [MCP::Data::Type](lib/MCP/Data/Type.pm): field types and how strictly values are checked
 - [MCP::Data::Filter](lib/MCP/Data/Filter.pm): operators, sort, `limit` and `offset`
