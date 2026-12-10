@@ -40,6 +40,11 @@ sub required_marks_ok {
   for my $spec (@specs) {
     for my $param ( @{ $spec->{parameters} } ) {
       my $text = param_description( $tools, $spec->{name}, $param->{name} );
+      # The comparisons below build on the spec description, so a spec
+      # description already starting with "Required" would pass them as
+      # "Required. Required. ..." (k31): check the text on its own too.
+      unlike( $param->{description}, qr/^\s*Required\b/i, $label.': '.$spec->{name}.' '.$param->{name}.' spec description does not start with Required' );
+      unlike( $text, qr/Required\.\s*Required\b/i, $label.': '.$spec->{name}.' '.$param->{name}.' says Required. at most once' );
       if ( $param->{required} ) {
         is( $text, 'Required. '.$param->{description}, $label.': '.$spec->{name}.' '.$param->{name}.' starts with Required.' );
       }

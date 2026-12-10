@@ -920,7 +920,8 @@ text, C<"5"> is.
 The C<inputSchema> of each tool names its parameters with a description and nothing
 else, no types and no list of required ones. That is on purpose: L<MCP::Server> answers
 input that fails the schema with a bare protocol error, whereas the checks here name the
-argument and come back as a result the AI can act on.
+argument and come back as a result the AI can act on. The description of a required
+parameter starts with C<Required.>, so a client still sees which ones it must send.
 
 Type names match C<^[a-z][a-z0-9_]{0,63}$>, record ids C<^[a-z0-9][a-z0-9_-]{0,63}$>;
 anything else is C<invalid_name> and never reaches the backend.
