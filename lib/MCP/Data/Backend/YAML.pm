@@ -31,142 +31,17 @@ with qw(
 The backend that ships with L<MCP::Data>: one directory per type, one YAML file per
 record, so a human can read and edit the data with any text editor, and nothing needs a
 database. It does L<MCP::Data::Role::Backend> and L<MCP::Data::Role::Backend::Vectors>;
-the methods behave as documented there.
+the methods behave as documented there. L</DATA DIRECTORY> describes the files and how
+to edit them by hand.
 
 There is no cache. Every call reads the files, so a file changed by hand counts from the
 next call on. A query reads all record files of the type and applies the
 L<MCP::Data::Filter> in Perl; a similarity search compares vectors in plain Perl.
 
-=head2 Directory layout
-
-  data/
-    kontakt/
-      _type.yaml       the type definition
-      _index.yaml      the vector index, only with an embedding
-      0001.yaml        one record
-      0002.yaml
-    firma/
-      _type.yaml
-      analytical.yaml
-
-A directory is a type when its name is a valid type name and it holds a C<_type.yaml>.
-In a type directory, a file is a record when it is named C<< <id>.yaml >> and C<< <id> >>
-is a valid record id. A file named C<< <name>.yaml >> whose C<< <name> >> is no valid
-record id (C<Ada.yaml>) is no record either, but C<find_records> names it in its
-warnings, see L</Editing files by hand>. Everything else in there (notes, backups, files
-that do not end in C<.yaml>, hidden files whose name starts with C<.> such as the
-C<._0001.yaml> macOS leaves behind, subdirectories) is passed over without a warning. The
-names C<_type.yaml> and C<_index.yaml> are reserved; no record id can take them, since
-ids never start with C<_>.
-
-A type file holds the definition as L<MCP::Data::Type/to_definition> writes it:
-
-  # data/kontakt/_type.yaml
-  description: People we deal with
-  fields:
-    born:
-      type: date
-    firma:
-      ref_type: firma
-      type: ref
-    name:
-      required: true
-      type: string
-    plz:
-      type: string
-  name: kontakt
-
-A record file holds only the fields, without id or type:
-
-  # data/kontakt/0001.yaml
-  born: 1815-12-10
-  firma: analytical
-  name: Ada Lovelace
-  plz: '01234'
-
-The index file holds the model, the vector length and per record id the hash of the
-embedded text and the vector:
-
-  # data/kontakt/_index.yaml
-  dimensions: 1536
-  model: text-embedding-3-small
-  records:
-    '0001':
-      hash: 9f2c...
-      vector:
-      - 0.0123
-      - -0.0456
-
-The index is derived data. A missing or broken C<_index.yaml> reads as an empty index,
-a broken entry as no entry, and the next search builds it again (see
-L<MCP::Data::Search>); deleting the file loses nothing.
-
-=head2 YAML
-
-Files are read and written as UTF-8 with L<YAML::PP> and its Core schema, one YAML
-document per file. C<true> and C<false> are booleans; C<yes>, C<no> and C<on> are text.
-Text that YAML would read back as something else (C<01234>, C<null>, C<~>, C<1e3>,
-C<true>) is quoted when written.
-
-Every file is written to a temporary file in the same directory first and then renamed,
-so an aborted write leaves the old file whole. The backend takes no locks: one process
-should write to a directory at a time.
-
-=head2 Editing files by hand
-
-=over 4
-
-=item *
-
-Quote text that looks like a number: YAML reads C<plz: 01234> as the number 1234, and a
-C<string> field then holds C<"1234">. Write C<plz: '01234'>.
-
-=item *
-
-Write booleans as C<true> and C<false>; C<yes> is text and does not fit a C<boolean>
-field. Dates can stay unquoted (C<born: 1815-12-10>); the Core schema reads them as
-text.
-
-=item *
-
-Name a new record file after the id rule, C<^[a-z0-9][a-z0-9_-]{0,63}$> plus C<.yaml>:
-lower case letters, digits, C<_> and C<->, starting with a letter or digit. A file such as
-C<Ada.yaml> or C<my notes.yaml> is not a record: it is not counted, and C<record_query>
-and C<record_search> name it in C<warnings> as
-C<< { "id": "Ada", "reason": "file name is not a valid record id" } >>. That C<id> is the
-file name without C<.yaml>, not a record id, so C<record_get> refuses it with
-C<invalid_name>. Such a file does not stop C<type_define> from replacing the type's
-definition.
-
-=item *
-
-Write only fields the type knows. A record file that cannot be read or does not fit its
-type is an error for C<record_get>; C<record_query> and C<record_search> skip it and name
-it in C<warnings> with the reason.
-
-=item *
-
-The C<name> in C<_type.yaml> must equal the directory name. A C<_type.yaml> that cannot
-be read, is no valid definition or names another type makes C<load_type> throw
-C<unreadable_type>. Every tool that names that type then fails with C<unreadable_type>:
-C<type_get>, C<type_define>, C<type_delete>, the record tools, and C<record_create> or
-C<record_update> setting a ref field whose C<ref_type> it is. C<type_list> leaves the type
-out and names it in C<warnings>; C<type_delete> of another type does the same and does
-not see the refs of the broken type. Since C<type_define> and C<type_delete> refuse the
-type too, fix or remove the file by hand.
-
-=back
-
-=head2 Record ids
-
-Without an id from the client, C<create_record> takes the next number: the highest
-all-digit id of 1 to 18 digits in the directory, plus one, padded to four digits
-(C<0001>); after C<9999> comes C<10000>.
-
-=head2 Deleting a type
-
-C<delete_type> removes C<_type.yaml> and C<_index.yaml> only. The directory goes too
-when nothing else is left in it; files the backend does not own stay.
+Every path is built from a type name or record id that passed
+L<MCP::Data::Type/valid_name> or L<MCP::Data::Type/valid_id>, so no request reaches a
+file outside the type's directory. The messages of the errors it throws name the type and
+the record id, never a path.
 
 =cut
 
@@ -176,10 +51,13 @@ has dir => (
   coerce   => sub { path( $_[0] ) },
 );
 
+=head1 ATTRIBUTES
+
 =attr dir
 
 Required. The data directory, as a path string or L<Path::Tiny> object; it is stored as
-L<Path::Tiny>. It is created, with its parents, when the backend is built.
+L<Path::Tiny>. A relative path is taken from the current directory. The directory is
+created, with its parents, when the backend is built.
 
 =cut
 
@@ -205,14 +83,19 @@ sub BUILD {
 sub error_class { 'MCP::Data::Error' }
 sub type_class  { 'MCP::Data::Type' }
 
+=head1 METHODS
+
 =method error_class
 
-Returns C<MCP::Data::Error>, the class of the errors this backend throws.
+Returns C<MCP::Data::Error>, the class of the errors this backend throws. Where it reads
+a type definition or checks a record, an exception of another class is not turned into
+C<unreadable_type> or a warning but thrown on. A subclass can return its own.
 
 =method type_class
 
 Returns C<MCP::Data::Type>, the class that checks names and ids and that C<load_type>
-builds. A subclass can return its own.
+builds. C<save_type> and C<find_records> take only an object of this class and throw
+C<invalid_argument> for anything else. A subclass can return its own.
 
 =cut
 
@@ -607,3 +490,187 @@ sub _cosine {
 }
 
 1;
+
+=head1 DATA DIRECTORY
+
+=head2 Directory layout
+
+  data/
+    contact/
+      _type.yaml       the type definition
+      _index.yaml      the vector index, only with an embedding
+      0001.yaml        one record
+      0002.yaml
+    company/
+      _type.yaml
+      analytical.yaml
+
+A directory is a type when its name is a valid type name and it holds a C<_type.yaml>.
+In a type directory, a file is a record when it is named C<< <id>.yaml >> and C<< <id> >>
+is a valid record id; C<count_records> counts these files, readable or not. A file named
+C<< <name>.yaml >> whose C<< <name> >> is no valid record id (C<Ada.yaml>, C<_notes.yaml>)
+is no record either, but C<find_records> names it in its warnings, see
+L</Editing files by hand>. Everything else in there (notes, backups, files that do not
+end in C<.yaml>, hidden files whose name starts with C<.> such as the C<._0001.yaml>
+macOS leaves behind, subdirectories) is passed over without a warning. The names
+C<_type.yaml> and C<_index.yaml> are reserved; no record id can take them, since ids
+never start with C<_>.
+
+A type file holds the definition as L<MCP::Data::Type/to_definition> writes it:
+
+  # data/contact/_type.yaml
+  description: People we deal with
+  fields:
+    born:
+      type: date
+    company:
+      ref_type: company
+      type: ref
+    name:
+      required: true
+      type: string
+    zip:
+      type: string
+  name: contact
+
+A record file holds only the fields, without id or type:
+
+  # data/contact/0001.yaml
+  born: 1815-12-10
+  company: analytical
+  name: Ada Lovelace
+  zip: '01234'
+
+The index file holds the model, the vector length and per record id the hash of the
+embedded text and the vector:
+
+  # data/contact/_index.yaml
+  dimensions: 1536
+  model: text-embedding-3-small
+  records:
+    '0001':
+      hash: 9f2c...
+      vector:
+      - 0.0123
+      - -0.0456
+
+The index is derived data. A missing or broken C<_index.yaml> reads as an empty index,
+a broken entry as no entry, and the next search builds it again (see
+L<MCP::Data::Search>); deleting the file loses nothing.
+
+=head2 YAML
+
+Files are read and written as UTF-8 with L<YAML::PP> and its Core schema, one YAML
+document per file. C<true> and C<false> are booleans; C<yes>, C<no> and C<on> are text.
+Text that YAML would read back as something else (C<01234>, C<null>, C<~>, C<1e3>,
+C<true>) is quoted when written. Keys are written sorted.
+
+C<create_record> and C<update_record> pass the data through the type's
+L<MCP::Data::Type/check_record> once more before they write it, so every value is written
+as the YAML type of its field. Data that does not fit throws C<invalid_data> there.
+
+Every file is written to a temporary file in the same directory first and then renamed
+(C<spew_utf8> of L<Path::Tiny>), so an aborted write leaves the old file whole. The backend takes no
+locks: one process should write to a directory at a time. A write that fails (a full
+disk, no permission) is no domain error; L<MCP::Data> reports it as C<internal>.
+
+=head2 Unreadable files
+
+A record file, or a C<_type.yaml>, cannot be read when it
+
+=over 4
+
+=item *
+
+cannot be opened (C<cannot be read>),
+
+=item *
+
+is not valid UTF-8 (C<is not valid UTF-8>),
+
+=item *
+
+is not valid YAML (C<is not valid YAML: ...> with the parser's reason, without a path),
+
+=item *
+
+holds no YAML document, as an empty file does, or more than one (C<holds 0 YAML
+documents, expected one>),
+
+=item *
+
+or, for a record, holds no mapping of field names to values (C<is not a mapping of
+fields>).
+
+=back
+
+The message starts with C<record "0007"> or C<definition of type "contact">. For a
+record it is C<unreadable_record> from C<get_record>, a warning in C<find_records>. A
+record that reads well but does not fit its type is passed by C<get_record> as it is and
+is a warning in C<find_records>, with the reason C<check_record> gives. For a
+C<_type.yaml> it is C<unreadable_type> from C<load_type>, which also throws it when the
+file holds no valid definition (C<is not a valid type definition: ...>) or names another
+type (C<names the type "...">).
+
+=head2 Editing files by hand
+
+=over 4
+
+=item *
+
+Quote text that looks like a number: YAML reads C<zip: 01234> as the number 1234, and a
+C<string> field then holds C<"1234">. Write C<zip: '01234'>.
+
+=item *
+
+Write booleans as C<true> and C<false>; C<yes> is text and does not fit a C<boolean>
+field. Dates can stay unquoted (C<born: 1815-12-10>); the Core schema reads them as
+text.
+
+=item *
+
+Name a new record file after the id rule, C<^[a-z0-9][a-z0-9_-]{0,63}$> plus C<.yaml>:
+lower case letters, digits, C<_> and C<->, starting with a letter or digit. A file such as
+C<Ada.yaml> or C<my notes.yaml> is not a record: it is not counted, and C<record_query>
+and C<record_search> name it in C<warnings> as
+C<< { "id": "Ada", "reason": "file name is not a valid record id" } >>. That C<id> is the
+file name without C<.yaml>, not a record id, so C<record_get> refuses it with
+C<invalid_name>. Such a file does not stop C<type_define> from replacing the type's
+definition.
+
+=item *
+
+Write only fields the type knows. A record file that cannot be read is
+C<unreadable_record> for C<record_get> and C<record_update>. One that does not fit its
+type is C<unreadable_record> for C<record_get>, and C<record_update> refuses it with
+C<invalid_data> unless the change makes the whole record fit. C<record_query> and
+C<record_search> skip either kind and name it in C<warnings> with the reason, and
+C<type_define> refuses to replace the definition while one is there
+(C<type_incompatible>).
+
+=item *
+
+The C<name> in C<_type.yaml> must equal the directory name. A C<_type.yaml> that cannot
+be read, is no valid definition or names another type makes C<load_type> throw
+C<unreadable_type>. Every tool that names that type then fails with C<unreadable_type>:
+C<type_get>, C<type_define>, C<type_delete>, the record tools, and C<record_create> or
+C<record_update> setting a ref field whose C<ref_type> it is. C<type_list> leaves the type
+out and names it in C<warnings>; C<type_delete> of another type does the same and does
+not see the refs of the broken type. Since C<type_define> and C<type_delete> refuse the
+type too, fix or remove the file by hand.
+
+=back
+
+=head2 Record ids
+
+Without an id from the client, C<create_record> takes the next number: the highest
+all-digit id of 1 to 18 digits in the directory, plus one, padded to four digits
+(C<0001>); after C<9999> comes C<10000>. Ids with letters and longer all-digit ids do not
+count.
+
+=head2 Deleting a type
+
+C<delete_type> removes C<_type.yaml> and C<_index.yaml> only. The directory goes too
+when nothing else is left in it; any other file stays, and the directory with it.
+
+=cut

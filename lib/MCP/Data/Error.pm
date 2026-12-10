@@ -13,19 +13,23 @@ our $VERSION = '0.001';
 =synopsis
 
   use MCP::Data::Error;
-
-  MCP::Data::Error->throw(
-    code    => 'invalid_data',
-    message => 'born: expected date, got "2023-02-30"',
-    details => [ { field => 'born', reason => 'expected date, got "2023-02-30"' } ],
-  );
-
-  # elsewhere
   use Scalar::Util qw( blessed );
-  unless ( eval { ...; 1 } ) {
+
+  my $ok = eval {
+    MCP::Data::Error->throw(
+      code    => 'invalid_data',
+      message => 'born: expected date, got "2023-02-30"',
+      details => [ { field => 'born', reason => 'expected date, got "2023-02-30"' } ],
+    );
+    1;
+  };
+  unless ($ok) {
     my $err = $@;
     die $err unless blessed $err && $err->isa('MCP::Data::Error');
-    warn $err->code, ': ', $err->message, "\n";
+    print $err->code, ': ', $err->details->[0]{reason}, "\n";
+    # invalid_data: expected date, got "2023-02-30"
+    print "$err\n";
+    # invalid_data: born: expected date, got "2023-02-30"
   }
 
 =description
@@ -44,52 +48,78 @@ The object stringifies to C<"code: message">.
 
 =head2 Codes
 
-The codes thrown by the modules of this distribution:
+The codes thrown by the modules of this distribution, each with the modules that throw
+it. "A backend" means L<MCP::Data::Backend::YAML> and any backend of your own
+(L<MCP::Data::Role::Backend/Errors>). Which tool returns which code is in
+L<MCP::Data/ERRORS>.
 
 =over 4
 
 =item C<invalid_name>
 
 A type name or record id does not match its pattern (see
-L<MCP::Data::Type/valid_name> and L<MCP::Data::Type/valid_id>).
+L<MCP::Data::Type/valid_name> and L<MCP::Data::Type/valid_id>). From L<MCP::Data> for
+tool arguments, L<MCP::Data::Type/from_definition> for the type name, and a backend for
+every name and id it is given. A field name that does not match is C<invalid_type>.
 
 =item C<invalid_type>
 
-A type definition is wrong, a field name that does not match its pattern included;
-C<details> name each field and the reason.
+A type definition is wrong; C<details> name each field and the reason. From
+L<MCP::Data::Type/from_definition>.
 
 =item C<invalid_data>
 
-A record does not fit its type; C<details> name each field and the reason.
+A record does not fit its type; C<details> name each field and the reason. From
+L<MCP::Data::Type/check_record> and L<MCP::Data::Type/merge_record>.
 
 =item C<invalid_filter>
 
-A filter, sort, C<limit> or C<offset> is wrong (L<MCP::Data::Filter>).
+A C<filter>, C<sort>, C<limit> or C<offset> is wrong. From L<MCP::Data::Filter/build>,
+and from L<MCP::Data> for the C<limit> of C<record_search>.
 
 =item C<invalid_argument>
 
-A caller passed something of the wrong form: a tool argument, an engine name, a vector
-of the wrong length.
+A caller passed something of the wrong form. From L<MCP::Data> for a tool argument, and
+from C<new> for an embedder with a backend that stores no vectors; from
+L<MCP::Data::Embedder/from_options> for an engine that is misnamed, missing or cannot be
+set up; from a backend for a method argument of the wrong form, such as a vector of the
+wrong length.
 
 =item C<unknown_type>, C<unknown_record>
 
-The named type or record does not exist.
+The named type or record does not exist. From L<MCP::Data> and a backend.
 
 =item C<record_exists>
 
-A record with the given id exists already.
+A record with the given id exists already. From a backend.
 
 =item C<unreadable_type>
 
-A stored type definition cannot be read or is no valid definition of its type.
+A stored type definition cannot be read or is no valid definition of its type. From a
+backend.
 
 =item C<unreadable_record>
 
-A record file cannot be read or does not fit its type.
+A stored record cannot be read or does not fit its type. From a backend when it cannot
+read the record, and from L<MCP::Data> when the record no longer fits its type.
 
-=item C<embedding_failed>, C<not_searchable>
+=item C<embedding_failed>
 
-The embedding engine failed, or the type names no fields to embed.
+The embedding engine failed. From L<MCP::Data::Embedder/embed> and from
+L<MCP::Data::Search> for the search text.
+
+=item C<not_searchable>
+
+The type names no fields to embed. From L<MCP::Data::Search>.
+
+=item C<unknown_tool>
+
+No tool has the given name. From L<MCP::Data/call_tool>.
+
+=item C<type_incompatible>, C<type_not_empty>, C<type_referenced>, C<dangling_ref>
+
+A stored record does not fit a new definition, a type to delete still has records or is
+referred to, a ref target does not exist. From L<MCP::Data>.
 
 =item C<internal>
 
@@ -99,15 +129,14 @@ with this code.
 
 =back
 
-L<MCP::Data> itself adds C<unknown_tool>, C<type_incompatible>, C<type_not_empty>,
-C<type_referenced> and C<dangling_ref>.
-
 =cut
 
 has code => (
   is       => 'ro',
   required => 1,
 );
+
+=head1 ATTRIBUTES
 
 =attr code
 
@@ -143,6 +172,8 @@ sub throw {
   my ( $self, %arg ) = @_;
   croak $self->new(%arg);
 }
+
+=head1 METHODS
 
 =method throw
 

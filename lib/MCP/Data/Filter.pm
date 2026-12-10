@@ -29,19 +29,35 @@ my %NUMERIC  = map { $_ => 1 } qw( integer number );
 =synopsis
 
   use MCP::Data::Filter;
+  use MCP::Data::Type;
+
+  my $type = MCP::Data::Type->from_definition({
+    name   => 'contact',
+    fields => {
+      name    => { type => 'string' },
+      born    => { type => 'date' },
+      company => { type => 'ref', ref_type => 'company' },
+      tags    => { type => 'list', items => 'string' },
+    },
+  });
 
   my $filter = MCP::Data::Filter->build( $type, {
     filter => {
-      firma => 'analytical',
-      born  => { lt => '1900-01-01' },
-      tags  => { contains => 'london' },
+      company => 'analytical',
+      born    => { lt => '1900-01-01' },
+      tags    => { contains => 'london' },
     },
     sort   => [ { field => 'name', dir => 'asc' } ],
     limit  => 50,
     offset => 0,
   });
 
-  my ( $page, $total ) = $filter->apply( [ { id => '0001', data => { ... } }, ... ] );
+  my ( $page, $total ) = $filter->apply([
+    { id => '0001', data => { name => 'Ada Lovelace', born => '1815-12-10',
+                              company => 'analytical', tags => [ 'london', 'math' ] } },
+    { id => '0002', data => { name => 'Grace Hopper', born => '1906-12-09' } },
+  ]);
+  # $total is 1, $page holds the record 0001
 
 =description
 
@@ -50,18 +66,19 @@ and a page given by C<limit> and C<offset>. There is no query language; a filter
 plain data structure. L</build> checks it against the type, L</matches> and L</apply>
 run it on records.
 
-The YAML backend reads all records of a type and calls L</apply>. A backend on a
-database can instead translate the checked L</conditions>, L</sort>, L</limit> and
+L<MCP::Data::Backend::YAML> reads all records of a type and calls L</apply>. A backend
+on a database can instead translate the checked L</conditions>, L</sort>, L</limit> and
 L</offset> into its own query; it must then give the same results, including the rules
-for missing fields below.
+for missing fields below. L<MCP::Data::Search> uses only the conditions, through
+L</matches>.
 
 =head2 Conditions
 
 C<filter> is a hash of field name to condition. All conditions must hold (AND); there is
 no OR.
 
-  { firma => 'analytical' }                        # equality
-  { born  => { gte => '1800-01-01', lt => '1900-01-01' } }   # several operators on one field
+  { company => 'analytical' }                                  # equality
+  { born    => { gte => '1800-01-01', lt => '1900-01-01' } }   # several operators on one field
 
 A value that is no hash means C<eq>. A hash names one or more operators, which must all
 hold. An empty hash is an error.
@@ -82,11 +99,13 @@ hold. An empty hash is an error.
 The value of an operator is checked and normalized by the rules of the field type
 (L<MCP::Data::Type/How strictly values are checked>), so C<"5"> on an C<integer> field
 compares as the number 5. For a C<list> field the value is one element, checked by its
-C<items> type. On C<id> the value is text.
+C<items> type. On C<id> the value is checked as for a C<string> field, so the number
+C<7> is the text C<"7"> and does not match the id C<0007>.
 
 =item *
 
-C<in> takes a list of values and matches when the field equals one of them.
+C<in> takes a list of values and matches when the field equals one of them; an empty
+list matches nothing.
 
 =item *
 
@@ -95,7 +114,8 @@ C<list> field it matches when an element equals the value.
 
 =item *
 
-C<exists> takes true or false.
+C<exists> takes true or false, by the rules of a C<boolean> value. C<< exists => true >>
+matches a record that has the field, C<< exists => false >> one that lacks it.
 
 =item *
 
@@ -116,20 +136,24 @@ C<contains> and no C<exists>.
 =back
 
 A filter on a field the type does not have, an unknown operator, an operator the field
-type does not allow, or a value of the wrong type is an error.
+type does not allow, a value of the wrong type, or an C<in> without a list is an error.
 
 =head2 Sort, limit and offset
 
 C<sort> is a list of C<< { field => ..., dir => 'asc' | 'desc' } >>; C<dir> defaults to
-C<asc>. Later entries decide ties of earlier ones. A C<list> field cannot be sorted on;
+C<asc>, and any other key is an error. Later entries decide ties of earlier ones. Values
+compare as for conditions: numbers as numbers, C<false> before C<true>, the rest as
+text. A C<list> field cannot be sorted on;
 C<id> can. Without C<sort> (or with an empty list) records come sorted by id.
 
 Records without the sort field come last, in either direction. Records that are equal on
 every sort field are ordered by id, ascending.
 
 C<limit> is a whole number from 1 to 500, default 50. C<offset> is a whole number from 0,
-default 0. Both may come as number or as text. L</apply> also returns the total number of
-matches before C<limit> and C<offset> cut the page.
+default 0, without an upper bound. Both may come as a number or as text of digits only
+(C<"10">, not C<"+10"> or C<"10.0">). A value out of range is an error, never capped.
+L</apply> also returns the total number of matches before C<limit> and C<offset> cut the
+page.
 
 =cut
 
@@ -137,6 +161,8 @@ has type => (
   is       => 'ro',
   required => 1,
 );
+
+=head1 ATTRIBUTES
 
 =attr type
 
@@ -152,7 +178,11 @@ has conditions => (
 =attr conditions
 
 The checked conditions, a list of C<< { field => ..., op => ..., value => ... } >> with
-normalized values. Default: an empty list, which matches every record.
+normalized values; for C<in> the value is a list. Default: an empty list, which matches
+every record.
+
+L</build> fills this and the attributes below with checked values; C<new> takes them as
+they are, unchecked.
 
 =cut
 
@@ -191,6 +221,8 @@ How many matching records to skip before the page. Default 0.
 =cut
 
 sub error_class { 'MCP::Data::Error' }
+
+=head1 METHODS
 
 =method error_class
 
@@ -239,7 +271,9 @@ Checks C<filter>, C<sort>, C<limit> and C<offset> against the type and returns a
 filter; each of them is optional, and other keys are ignored. Without arguments the
 filter matches everything, sorted by id, 50 at a time.
 
-Throws C<invalid_filter> with one detail per problem found, all of them in one go.
+Throws C<invalid_filter> with one detail per problem found, all of them in one go; the
+detail names the filtered field, or C<sort>, C<limit> or C<offset>. Arguments that are
+no hash are a single problem, named C<filter>.
 
 =cut
 

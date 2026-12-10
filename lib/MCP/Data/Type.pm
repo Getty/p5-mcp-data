@@ -25,18 +25,23 @@ my %DEF_KEY    = map { $_ => 1 } qw( name description fields embed );
   use MCP::Data::Type;
 
   my $type = MCP::Data::Type->from_definition({
-    name        => 'kontakt',
+    name        => 'contact',
     description => 'People we deal with',
     fields      => {
-      name  => { type => 'string', required => JSON::PP::true },
-      born  => { type => 'date' },
-      firma => { type => 'ref',  ref_type => 'firma' },
-      tags  => { type => 'list', items => 'string' },
+      name    => { type => 'string', required => JSON::PP::true },
+      born    => { type => 'date' },
+      company => { type => 'ref',  ref_type => 'company' },
+      tags    => { type => 'list', items => 'string' },
     },
     embed => [ 'name', 'tags' ],
   });
 
-  my $data = $type->check_record({ name => 'Ada Lovelace', born => '1815-12-10' });
+  my $data = $type->check_record({ name => 'Ada Lovelace', born => '1815-12-10', tags => [ 'math', 1843 ] });
+  # { name => 'Ada Lovelace', born => '1815-12-10', tags => [ 'math', '1843' ] }
+
+  eval { $type->check_record({ born => '1815-02-30' }) };
+  print "$@\n";
+  # invalid_data: born: expected date, got "1815-02-30"; name: is required
 
 =description
 
@@ -45,8 +50,10 @@ fields that are embedded for similarity search. The class checks a definition be
 becomes a type, and checks every record against the type before it is stored. It works
 on plain Perl data and knows nothing of files or of the protocol.
 
-Every check that fails throws an L<MCP::Data::Error> whose C<details> name each field
-and the reason, so the AI that sent the data can correct it.
+L</from_definition>, L</check_record> and L</merge_record> throw an L<MCP::Data::Error>
+when a check fails, whose C<details> name each field and the reason, so the AI that sent
+the data can correct it. L</valid_name>, L</valid_id> and L</check_value> answer with a
+return value instead.
 
 =head2 Names and ids
 
@@ -69,11 +76,11 @@ C<_type.yaml> and C<_index.yaml> of L<MCP::Data::Backend::YAML>.
                                          integer, number, boolean or date
   ref       id of a record               ref_type names the target type
 
-A field definition has C<type> (required), C<required> (true or false, default false),
-C<description> (text, optional), C<items> (for C<list> only, and required there) and
-C<ref_type> (for C<ref> only, and required there). Any other key is an error. C<ref_type>
-must be a valid type name, but the type need not exist yet, so two types can refer to
-each other.
+A field definition has C<type> (required), C<required> (true or false by the rules of a
+C<boolean> value below, default false), C<description> (text, optional), C<items> (for
+C<list> only, and required there) and C<ref_type> (for C<ref> only, and required there).
+Any other key is an error. C<ref_type> must be a valid type name, but the type need not
+exist yet, so two types can refer to each other.
 
 =head2 How strictly values are checked
 
@@ -86,23 +93,25 @@ edited.
   string    any single value, also a number or boolean;   text
             no list, no object                            (true -> "true")
   integer   a value whose text form matches ^-?[0-9]+$    number
-            and fits a native integer
-  number    a decimal number such as 5, -1.5, .5 or 1e3;   number
+            and fits a native integer ("007" -> 7)
+  number    a value whose text form is a decimal number   number
+            such as 5, -1.5, .5 or 1e3; no +5, no 5.,
             no NaN, no Inf
   boolean   a JSON or YAML boolean, 1, 0, "true",         boolean
             "false"
   date      YYYY-MM-DD and a real calendar date           text
             (2023-02-30 is rejected)
   list      a list; each element by the items rule        list
-  ref       a valid record id                             text
+  ref       a valid record id, also as a number (1984)    text
 
 C<integer> checks the value as Perl holds it: the text C<"5.0"> is rejected, but a JSON
-number C<5.0> arrives as the number 5 and is accepted. A C<ref> is checked for its form
-only; whether the target record exists is checked by L<MCP::Data> when a record is
-written.
+number C<5.0> or C<1e2> arrives as the number 5 or 100 and is accepted; so does C<5.0> in
+a YAML file. A boolean is no C<integer> and no C<number>. A C<list> may be empty; a
+C<null> element is a wrong value. A C<ref> is checked for its form only; whether the
+target record exists is checked by L<MCP::Data> when a record is written.
 
-A consequence for hand-edited files: YAML reads C<plz: 01234> as the number 1234, and a
-C<string> field then holds C<"1234">. Write C<plz: '01234'> to keep the leading zero.
+A consequence for hand-edited files: YAML reads C<zip: 01234> as the number 1234, and a
+C<string> field then holds C<"1234">. Write C<zip: '01234'> to keep the leading zero.
 
 =cut
 
@@ -110,6 +119,8 @@ has name => (
   is       => 'ro',
   required => 1,
 );
+
+=head1 ATTRIBUTES
 
 =attr name
 
@@ -157,9 +168,12 @@ Defaults to an empty list: the type is then not searchable.
 
 sub error_class { 'MCP::Data::Error' }
 
+=head1 METHODS
+
 =method error_class
 
-Returns C<MCP::Data::Error>, the class every check throws. A subclass can return its own.
+Returns C<MCP::Data::Error>, the class L</from_definition>, L</check_record> and
+L</merge_record> throw. A subclass can return its own.
 
 =cut
 
@@ -182,7 +196,7 @@ sub valid_name {
 
 =method valid_name
 
-  MCP::Data::Type->valid_name('kontakt');    # 1
+  MCP::Data::Type->valid_name('contact');    # 1
 
 Returns 1 if the value is a valid type or field name, C<^[a-z][a-z0-9_]{0,63}$>, else 0.
 Works as a class method; undef and references are not valid.
@@ -265,17 +279,19 @@ sub from_definition {
 =method from_definition
 
   my $type = MCP::Data::Type->from_definition({
-    name   => 'firma',
+    name   => 'company',
     fields => { name => { type => 'string', required => JSON::PP::true } },
   });
 
 Checks a type definition, a hash with C<name>, C<fields> and optionally C<description>
-and C<embed>, and returns a new type. The rules are in L</Field types>; besides them:
-C<fields> must define at least one field, C<embed> must be a list of field names of this
-type without repeats, and no other keys are allowed at either level.
+and C<embed>, and returns a new type. The rules are in L</Names and ids> and
+L</Field types>; besides them: C<fields> must define at least one field, C<embed> must be
+a list of field names of this type without repeats, and no other keys are allowed at
+either level.
 
-Throws C<invalid_name> when the type name is wrong, and C<invalid_type> listing every
-other problem it found in one go.
+Throws C<invalid_type> when the definition is no hash. Throws C<invalid_name> when the
+type name is wrong; nothing else is checked then. Otherwise throws C<invalid_type>
+listing every problem it found in one go, a wrong field name included.
 
 =cut
 
@@ -371,7 +387,7 @@ sub ref_fields {
 
 =method ref_fields
 
-  my $refs = $type->ref_fields;    # { firma => 'firma' }
+  my $refs = $type->ref_fields;    # { company => 'company' }
 
 Returns a hash of each C<ref> field to its C<ref_type>.
 
@@ -417,7 +433,8 @@ value normalized (see L</How strictly values are checked>). A field that is miss
 C<undef> counts as absent, which is an error only for a required field; it is left out
 of the result. Fields the type does not know are an error, never dropped silently.
 
-Throws C<invalid_data> with one detail per problem field.
+Throws C<invalid_data> with one detail per problem field, or with a single detail for
+C<data> when the record is no hash.
 
 =cut
 

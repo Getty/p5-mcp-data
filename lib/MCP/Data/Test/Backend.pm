@@ -470,7 +470,7 @@ sub _test_vectors {
 
 1;
 
-=head1 SYNOPSIS
+=synopsis
 
   use Test::More;
   use MCP::Data::Test::Backend qw( backend_ok );
@@ -479,7 +479,7 @@ sub _test_vectors {
 
   done_testing;
 
-=head1 DESCRIPTION
+=description
 
 The contract test for backends of L<MCP::Data>. It gets a code reference that builds a
 fresh, empty backend and checks the whole interface of L<MCP::Data::Role::Backend>, and
@@ -491,10 +491,11 @@ example with C<done_testing>.
 
 =head2 Using it for your own backend
 
-The factory is called several times and must return a new, empty backend each time:
-no types, no records. For a backend that works on a directory, give each call its own
-temporary directory, and keep the directory objects alive until the test ends.
-This is how this distribution tests L<MCP::Data::Backend::YAML>:
+The factory is called eight times, once or twice per part of the contract, and must
+return a new, empty backend each time: no types, no records. For a backend that works on
+a directory, give each call its own temporary directory, and keep the directory objects
+alive until the test ends. This is how this distribution tests
+L<MCP::Data::Backend::YAML>:
 
   use Test::More;
   use Path::Tiny qw( tempdir );
@@ -515,13 +516,19 @@ This is how this distribution tests L<MCP::Data::Backend::YAML>:
 
 For a database backend, the factory would create an empty schema or database each time.
 
+The contract stores its records straight into the backend, without L<MCP::Data> in
+between: a C<ref> field names a record that does not exist, and the backend has to
+store it all the same. Its types are C<kontakt>, with a field of every field type and
+C<embed>, and C<firma>.
+
 =head2 Checking unreadable definitions
 
 Whether C<load_type> throws C<unreadable_type> for a stored definition that cannot be
 read is only checked when you tell the contract how to break one: pass a C<break_type>
-hook. It gets the backend and a type name, after that type was saved, and must leave
-the type's stored definition unreadable while the type itself stays stored. The YAML
-backend's test writes broken YAML into F<_type.yaml>:
+hook. It is called once, with the backend and the type name C<kontakt>, after the types
+C<kontakt> and C<firma> were saved, and must leave that type's stored definition
+unreadable while the type itself stays stored. The YAML backend's test writes broken
+YAML into F<_type.yaml>:
 
   backend_ok(
     sub { ... },
@@ -536,58 +543,7 @@ A database backend would, for example, write text that is no definition into the
 of the type. Without the hook the C<unreadable> part is skipped, and its skip message
 says why.
 
-=head2 What it checks
-
-Each part runs as a subtest of its own:
-
-=over 4
-
-=item types
-
-C<type_names>, C<load_type>, C<save_type> (create and replace) and C<delete_type>.
-
-=item unreadable
-
-Only with a C<break_type> hook, skipped otherwise: C<load_type> of a broken definition
-throws C<unreadable_type>, and C<type_names> still lists that type.
-
-=item records
-
-C<create_record> with and without an id, the next-id rule (C<0001>, after C<9999> comes
-C<10000>, all-digit ids longer than 18 digits do not count), C<record_exists>,
-C<get_record>, C<update_record>, C<delete_record>, C<unknown_record>, and that strings,
-numbers, booleans and lists come back with the same JSON types.
-
-=item characters
-
-Text that means something else in YAML or JSON comes back as the same text:
-C<yes>, C<null>, C<~>, C<1e3>, C<01234>, line breaks, leading and trailing spaces,
-non-ASCII characters and more.
-
-=item names
-
-The type and record methods throw C<invalid_name> for type names and ids such as
-C<../x>, C<a/b>, C<_type>, C<..>, upper case or over 64 characters, and C<unknown_type>
-for a type that does not exist (C<load_type> returns undef instead); no rejected call
-changes anything.
-
-=item find
-
-C<find_records> with an equality filter, C<contains> on a list and on a string, sort,
-C<limit> and C<offset> with C<total>, and without a filter: all records sorted by id,
-with no default limit.
-
-=item vectors
-
-Only when the backend does L<MCP::Data::Role::Backend::Vectors>, skipped otherwise:
-C<vector_state>, C<reset_vectors>, C<put_vector>, C<delete_vector> and
-C<nearest_vectors> with cosine scores, ties by id, restriction to ids, zero vectors,
-and the C<invalid_argument> and C<invalid_name> errors. All five methods throw
-C<unknown_type> for a type that does not exist.
-
-=back
-
-Errors are expected as L<MCP::Data::Error> objects with the code named above.
+=head1 FUNCTIONS
 
 =func backend_ok
 
@@ -600,5 +556,70 @@ The optional C<break_type> is a code reference that makes the stored definition 
 named type unreadable (see L</Checking unreadable definitions>). Returns what
 L<Test::More/subtest> returns, true when every check passed. Croaks when C<$factory> or
 C<break_type> is not a code reference, and on an unknown option. Exported by default.
+
+=head1 WHAT IT CHECKS
+
+Each part runs as a subtest of its own. Errors are expected as L<MCP::Data::Error>
+objects (or of a subclass) with the code named.
+
+=over 4
+
+=item types
+
+C<type_names> (empty at first, then sorted), C<load_type> (undef for an unknown type, an
+L<MCP::Data::Type> with the saved definition otherwise), C<save_type> (create and
+replace), C<delete_type>, and that a new type has no records.
+
+=item unreadable
+
+Only with a C<break_type> hook, skipped otherwise: C<load_type> of a broken definition
+throws C<unreadable_type>, and C<type_names> still lists that type.
+
+=item records
+
+C<create_record> with and without an id, the next-id rule (C<0001>, after C<9999> comes
+C<10000>, ids with letters and all-digit ids longer than 18 digits do not count, but are
+stored), C<record_exists> without a change to the stored record, C<get_record> (undef for
+an unknown id), C<update_record> replacing the whole record, C<delete_record>,
+C<count_records>, C<unknown_record> from C<update_record> and C<delete_record>, and that
+strings, numbers, booleans and lists come back with the same JSON types.
+
+=item characters
+
+Text that means something else in YAML or JSON comes back as the same text:
+C<yes>, C<null>, C<~>, C<1e3>, C<01234>, line breaks, leading and trailing spaces,
+non-ASCII characters and more.
+
+=item names
+
+C<load_type>, C<delete_type>, C<count_records> and the four record methods throw
+C<invalid_name> for type names such as C<../x>, C<a/b>, C<_type>, C<..>, upper case or
+over 64 characters; the four record methods also for such ids, C<_index> and C<a.yaml>
+among them. All of them but C<load_type> throw C<unknown_type> for a type that does not
+exist (C<load_type> returns undef). No rejected call changes anything.
+
+=item find
+
+C<find_records> with an equality filter, C<contains> on a list and on a string, sort,
+C<limit> and C<offset> with C<total>, records as C<< { id, data } >> with the stored
+data, an empty type, and without a filter: all records sorted by id, with no default
+limit, and no warnings for readable records.
+
+=item vectors
+
+Only when the backend does L<MCP::Data::Role::Backend::Vectors>, skipped otherwise:
+C<vector_state> (exactly C<< { model => undef, dimensions => undef, hashes => {} } >>
+without an index), C<reset_vectors>, C<put_vector> (replacing hash and vector),
+C<delete_vector> (also of an entry that does not exist) and C<nearest_vectors> with
+cosine scores, ties by id, restriction to ids, a limit and zero vectors. Errors:
+C<invalid_argument> from C<put_vector> for a vector of the wrong length or with a
+non-number, storing nothing; C<invalid_name> from C<vector_state> for a bad type name
+and from C<put_vector> for a bad id; C<unknown_type> from all five methods.
+
+=back
+
+Not checked are C<unreadable_record>, the C<invalid_argument> errors of
+C<reset_vectors> and C<nearest_vectors>, and C<put_vector> before C<reset_vectors>; a
+backend's own tests cover those.
 
 =cut

@@ -13,19 +13,44 @@ our $VERSION = '0.001';
 
 =synopsis
 
+  use MCP::Data::Backend::YAML;
+  use MCP::Data::Embedder;
+  use MCP::Data::Filter;
   use MCP::Data::Search;
+  use MCP::Data::Type;
+
+  my $backend = MCP::Data::Backend::YAML->new( dir => '/home/me/mcp-data' );
+  my $type    = MCP::Data::Type->from_definition({
+    name   => 'contact',
+    fields => {
+      name => { type => 'string' },
+      tags => { type => 'list', items => 'string' },
+    },
+    embed  => [ 'name', 'tags' ],
+  });
+  $backend->save_type($type);
 
   my $search = MCP::Data::Search->new(
-    backend  => $backend,     # does MCP::Data::Role::Backend::Vectors
-    embedder => $embedder,    # e.g. MCP::Data::Embedder
+    backend  => $backend,    # does MCP::Data::Role::Backend::Vectors
+    embedder => MCP::Data::Embedder->from_options( engine => 'Ollama', model => 'nomic-embed-text' ),
   );
 
-  # after a record was written or deleted
-  my $warning = $search->index_record( $type, $id, $data );
+  # after a record was written: its index entry follows
+  my $data    = { name => 'Ada Lovelace', tags => [ 'math', 'london' ] };
+  my $id      = $backend->create_record( 'contact', undef, $data );
+  my $warning = $search->index_record( $type, $id, $data );    # undef, or { id => ..., reason => ... }
+
+  my $filter = MCP::Data::Filter->build( $type, { filter => { tags => { contains => 'math' } } } );
+  my $found  = $search->search( $type, 'mathematician from London', 10, $filter );
+  # { records  => [ { id => '0001', data => {...}, score => 0.83 } ],
+  #   warnings => [] }
+
+  # after a record was deleted: its index entry goes
+  $backend->delete_record( 'contact', $id );
   $search->remove_record( $type, $id );
 
-  my $found = $search->search( $type, 'mathematician from London', 10, $filter );
-  # { records => [ { id => '0001', data => {...}, score => 0.83 } ], warnings => [] }
+L<MCP::Data> does all of this itself; use this class directly only to build something
+else on the same index.
 
 =description
 
@@ -38,28 +63,34 @@ asks the backend for the nearest vectors. The backend only stores and compares v
 
 A type's L<MCP::Data::Type/embed> names the fields. The text of a record is one line
 C<field: value> per field, in the order of C<embed>; a list is written as its elements
-joined by C<", ">, and fields the record lacks are left out:
+joined by C<", ">, and fields the record lacks (or holds as undef) are left out:
 
   name: Ada Lovelace
   tags: math, london
 
 A record with none of these fields has no text and no index entry. A type with an empty
-C<embed> has no index and is not searchable.
+C<embed> is neither indexed nor searchable: L</index_record> and L</sync> leave it
+alone, L</search> throws C<not_searchable>. An index the type got under an earlier
+C<embed> list stays as it is.
 
 =head2 Keeping the index current
 
-Each entry stores the SHA-256 of its text. Before every search the index is brought in
-line with the records (L</sync>): entries that are missing or whose text changed are
-embedded again, entries of records that are gone or have no text any more are removed.
-Files edited by hand, a changed C<embed> list and earlier failures are thus caught up
-without a tool of their own.
+Each entry stores the SHA-256 of its text (as UTF-8). Before every search the index is
+brought in line with the records (L</sync>): entries that are missing or whose text
+changed are embedded again, entries of records that are gone or have no text any more
+are removed. Files edited by hand, a changed C<embed> list and earlier failures are thus
+caught up without a tool of their own.
 
 The whole index is built again when the model of the embedder differs from the one in
 the index, or when a new vector has a length other than the index's. When the engine
-names no model, the index holds an empty text and only the length decides.
+names no model, the index holds an empty text and only the length decides. Within one
+run the length is settled once, by the search text in L</search>, else by the first
+vector embedded; a record whose vector has another length after that gets the warning
+C<embedding has N numbers, the index M> and no entry.
 
-A record file that cannot be read keeps its entry. A record whose embedding fails gets a
-warning and no new entry.
+A record that C<find_records> names in its warnings, because it cannot be read or does
+not fit the type, keeps its entry. A record whose embedding fails gets a
+warning and keeps its old entry, if it has one.
 
 =cut
 
@@ -67,6 +98,8 @@ has backend => (
   is       => 'ro',
   required => 1,
 );
+
+=head1 ATTRIBUTES
 
 =attr backend
 
@@ -86,9 +119,16 @@ has embedder => (
 Required. Any object with C<embed($text)>, which returns a list of numbers, and C<model>,
 which returns text or undef. L<MCP::Data::Embedder> is the one for L<Langertha>.
 
+C<embed> may die. The reason that then goes into a warning or an C<embedding_failed>
+error is the message of an L<MCP::Data::Error> (without a leading C<embedding failed: >),
+or else the error as L<MCP::Data::Embedder/error_text> cleans it. A result that is not a
+non-empty list of finite numbers counts as failed too.
+
 =cut
 
 sub error_class { 'MCP::Data::Error' }
+
+=head1 METHODS
 
 =method error_class
 
@@ -183,8 +223,11 @@ nothing for a type without C<embed>. Starts a new index when there is none, or w
 model or the vector length changed.
 
 Never dies: the record is stored already, so a failure only means the entry is stale.
-Returns undef on success, else a warning C<< { id => ..., reason => ... } >>. The next
-L</sync> catches the entry up.
+Returns undef on success, else a warning C<< { id => ..., reason => ... } >> whose reason
+starts with C<embedding failed: > or, when the backend failed, C<index not updated: >.
+After C<index not updated: > comes the message of an L<MCP::Data::Error>, or for any
+other error only C<the vector index could not be written>, since its text may name a
+path. The next L</sync> catches the entry up.
 
 =cut
 
@@ -243,9 +286,11 @@ sub sync {
   my $warnings = $search->sync($type);
 
 Brings the whole index of the type in line with its records, as described in
-L</Keeping the index current>, and returns the warnings: records that could not be read
-(from C<find_records>) and records whose embedding failed. Returns an empty list for a
-type without C<embed>. L</search> does the same itself before every search.
+L</Keeping the index current>, and returns the list of warnings
+C<< { id => ..., reason => ... } >>: those of C<find_records> (records that cannot be
+read or do not fit the type, see L<MCP::Data::Role::Backend/find_records>), records whose embedding failed and records whose vector has the wrong length.
+Returns an empty list for a type without C<embed>. Dies with what the backend throws.
+L</search> does the same itself before every search.
 
 =cut
 
@@ -345,13 +390,14 @@ records most similar to it by cosine similarity, highest C<score> first:
   { records  => [ { id => '0001', data => {...}, score => 0.83 }, ... ],
     warnings => [ { id => '0002', reason => '...' } ] }
 
-C<$filter> is an L<MCP::Data::Filter> or undef; only its conditions count, they select
-the records that are compared at all. Its sort and page are ignored. C<$limit> is passed
-to the backend unchecked; L<MCP::Data> checks it first. Records without an index entry
-are not found.
+C<$filter> is an L<MCP::Data::Filter> or undef; only its L<MCP::Data::Filter/conditions>
+count, they select the records that are compared at all. Its C<sort>, C<limit> and
+C<offset> are ignored. C<$limit> is passed to the backend unchecked; L<MCP::Data>
+checks it first. Records without an index entry, and records named in the warnings of
+C<find_records>, are not found. C<warnings> are those of L</sync>.
 
 Throws C<not_searchable> when the type has no C<embed> fields and C<embedding_failed>
-when the search text cannot be embedded.
+when the search text cannot be embedded; dies with what the backend throws.
 
 =cut
 

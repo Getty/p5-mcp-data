@@ -37,6 +37,8 @@ has engine => (
   required => 1,
 );
 
+=head1 ATTRIBUTES
+
 =attr engine
 
 Required. The engine object. It needs C<simple_embedding($text)>, which returns a list of
@@ -57,6 +59,8 @@ sub embed {
   ) unless $self->_is_vector($vector);
   return [ map { 0 + $_ } @$vector ];
 }
+
+=head1 METHODS
 
 =method embed
 
@@ -136,18 +140,24 @@ sub from_options {
   my $embedder = MCP::Data::Embedder->from_options(
     engine => 'OpenAI',                     # required
     model  => 'text-embedding-3-small',     # optional
-    url    => 'https://...',                # optional
+    url    => 'https://...',                # optional; some engines (Ollama) need it
   );
 
 Loads L<Langertha> and the engine class C<< Langertha::Engine::<engine> >>, builds the
 engine and returns a new embedder around it. C<model> is passed to the engine as
-C<embedding_model>, C<url> as C<url>; without them the engine's own defaults apply. API
+C<embedding_model>, C<url> as C<url>; without them the engine's own defaults apply, and
+an engine that has no default C<url> cannot be built: with L<Langertha> 0.505, C<Ollama>
+needs C<url> and throws C<invalid_argument> (C<Attribute (url) is required>) without it.
+Other options are ignored. API
 keys are not passed here: each engine reads its key from its own environment variable,
 for example C<LANGERTHA_OPENAI_API_KEY> for C<OpenAI> in L<Langertha> 0.505.
 
 Throws C<invalid_argument> when the engine name does not match C<^[A-Za-z][A-Za-z0-9]*$>,
 when L<Langertha> or the engine is not installed or fails to load, when the engine cannot
-embed, and when the engine cannot be built.
+embed (has no C<simple_embedding>), and when the engine cannot be built; the error of a
+failed load or build is cleaned by L</error_text>. The API key is not checked here: with
+the C<OpenAI> engine of L<Langertha> 0.505, a missing key makes the first L</embed> fail,
+not the build.
 
 =cut
 
@@ -191,8 +201,8 @@ sub error_text {
 
   my $text = MCP::Data::Embedder->error_text($@);    # "request failed: 401"
 
-Returns the first line of an error, fit to go to an AI client. Lines after the first are
-dropped, the first line is cut to 2000 characters, and everything from C<(@INC> to the
+Returns the first line of an error without the file locations Perl adds, so that it can
+go to an AI client. Lines after the first are dropped, the first line is cut to 2000 characters, and everything from C<(@INC> to the
 end is dropped, so no C<@INC> directory comes through. Every location C<at FILE ... line N>
 is removed wherever it stands, also at the very start of the line, where the first word
 of FILE contains C</> or C<\> (C</x/Y.pm>, C<bin/mcp-data>, C<./x>, C<C:\x\run>), starts
@@ -202,7 +212,8 @@ none of these stays: C<unauthorized at host api.example: 401> and C<look at the 
 come back whole.
 
 A location runs from its C<at> to the first C<line N> that is followed by neither C</>,
-C<\>, a word nor a space, so a folder named like C<x line 5> goes with it. A location
+C<\>, a word character, a space nor a C<.> before one of these, so a folder named like
+C<x line 5> goes with it. A location
 without such a C<line N> (a folder named like C<x line 5> before C<during global
 destruction>, a location the cut broke off) takes everything after it to the end. A
 path-like word after C<at> therefore takes everything up to a later location, or to the
@@ -210,6 +221,10 @@ end, with it: from C<look at /docs please. Error at /x/J.pm line 3.> only C<look
 left. When in doubt it removes too much rather than too little. Text after a location,
 such as Perl's C<< , <$fh> line 3. >>, stays. Returns C<unknown error> when nothing is
 left.
+
+It removes locations, not every path: a path that is part of the message itself, as in
+C<cannot open /x/key: No such file>, stays, so an engine that writes paths into its own
+messages reaches the client with them.
 
 =cut
 
