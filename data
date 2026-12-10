@@ -1,0 +1,32 @@
+---
+claimed_at: 2026-12-10T04:48:55Z
+claimed_by: p5-mcp-data
+class: standard
+completed: 2026-12-10T04:48:54Z
+created: 2026-12-10T03:56:52Z
+id: 45
+priority: high
+started: 2026-12-10T04:48:54Z
+status: done
+tags:
+- security
+- errors
+title: 'error_text: Restluecken nach k35'
+updated: 2026-12-10T04:48:55Z
+---
+
+Aus k35 Review: (1) Test fehlt fuer einseitige Trenner ('cannot create cache/ dir' -> '[path] dir'; Mutant 'Wortzeichen beidseitig' ueberlebt). (2) Wort, das mit http(s):// BEGINNT, bleibt ganz, auch mit Pfad dahinter ('"https://h/"/home/x/k'). Nur ein Wort, das ganz eine URL ist, bleibt. (3) Trenner ohne Wortzeichen daneben in der Wortmitte bleibt ('data-/-secret', 'Backup(1)/(x).pem', 'file=/'). (4) 2000-Zeichen-Schnitt direkt vor einem Trenner laesst den Pfadanfang stehen ('QZ'): das angeschnittene letzte Wort als Pfad behandeln oder weglassen. (5) URLs: user:password@ und Query (?key=...) entfernen, Host und Pfad bleiben. Hinweis an den Inhaber: Modellnamen wie 'nomic-ai/nomic-embed-text' werden zu [path]. Check: prove -lr t, dzil test, Fuzz.
+
+Entscheidung zu (5): aus URLs user:password@ und alles ab ? entfernen. Zu (4): das vom Schnitt getroffene letzte Wort weglassen, wenn es einen Trenner enthalten koennte (einfachste Regel: angeschnittenes letztes Wort immer weg).
+
+2026-12-10 04:10 Worker: Embedder.pm changed. _path_word: any '/' or '\' in the core -> [path] (covers 1 and 3); URL kept only if whole core is https?:// plus [\w.-~:/@%+], user:password@ and everything from ?/# removed (2, 5). error_text: on the 2000 cut the broken-off word and the white space before it are dropped (4); a single word over 2000 now gives 'unknown error'. Tests in t/embedder.t and t/search.t: red first, now green; two old fixtures (one 400 KB word) changed to spaced words because their claim (cut word kept) is replaced by (4). Fuzz 0 leaks, all cases ms. Mutants and dzil test running.
+
+2026-12-10 04:23 Done (worker): Embedder.pm _path_word: any / or \ in the core -> [path] (1, 3); URL kept only when the whole core is https?:// + [\w.-~:/@%+], minus user:password@ and everything from ?/# (2, 5); error_text drops the word the 2000 cut breaks off plus the white space before it (4). POD of error_text updated. Tests t/embedder.t (new k45 subtests, exact text) and t/search.t (two end-to-end cases); old one-400KB-word fixtures changed to spaced words, since (4) replaces their claim. prove -lr t: 602 tests PASS; dzil test in a clone: PASS. Fuzz (k35 + new k45 fuzz, 3 seeds): 0 leaks, max 0.035 s. 11 mutants all killed, incl. the k35 two_sided survivor. Three files staged, nothing committed.
+
+Review 1: zurueck. (1) 'https://u:pw@' am Wortende behaelt das Passwort: userinfo vor dem Satzzeichen-Trimmen entfernen oder Kern mit @ am Ende -> [path]. (2) URL ohne Host ('https:///home/x') -> [path]. (3) Tests: Passwort mit @, HTTPS://, % und + in URL. IPv6-URLs werden [path]: so lassen.
+
+Runde 2: userinfo vor dem Trimmen entfernt, URL ohne Host -> [path]; 8 neue Tests, alle 12 Mutanten tot. Review 2.
+
+Review 2: bestanden (dzil 615, 0 Leaks im Fuzz). Rest als k48.
+
+2026-12-10 04:48 Committed as e0db65e (Embedder.pm, t/embedder.t, t/search.t, Changes); dzil test on a fresh clone of e0db65e: 28 files, 615 tests, PASS.
