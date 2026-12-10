@@ -426,4 +426,50 @@ subtest '@INC list: cut through it, or with ")" in a directory: no path' => sub 
   }
 };
 
+#### error text: locations without "/" first, "line 3.5/", kept text (k27) ####
+
+subtest 'location kinds and kept text: exact message' => sub {
+  my %case = (
+    # the safety net also takes a relative location with no end left
+    'relative, folder " line N", global destruction' => [
+      "boom at QZ/x line 5 QZ/F.pm line 7 during global destruction.\n", 'boom',
+    ],
+    # "line 3.5/lib" is no end: a folder name goes on after the dot
+    '"line 3.5/" inside the path'  => [ "boom at /opt/app line 3.5/lib/F.pm line 7.\n", 'boom' ],
+    'text after the location kept' => [ "boom at /QZ/F.pm line 3, <\$fh> line 3.\n", 'boom, <$fh> line 3.' ],
+    'text between two locations'   => [
+      "boom at /QZ/a line 3. Then more at /QZ/x line 4.\n", 'boom Then more',
+    ],
+    # every location goes in the main pass, so text after the second stays
+    'text after the second location kept' => [
+      "boom at /QZ/a line 3. Then more at /QZ/F.pm line 4, <\$fh> line 3.\n",
+      'boom Then more, <$fh> line 3.',
+    ],
+  );
+  for my $label ( sort keys %case ) {
+    my ( $raw, $want ) = @{ $case{$label} };
+    my $err = error_of { embedder_returning( sub { die $raw } )->embed('x') };
+    is code_of($err), 'embedding_failed', $label.': embedding_failed';
+    is blessed $err ? $err->message : '', 'embedding failed: '.$want, $label.': exact message';
+  }
+};
+
+subtest 'cut at 2000 characters through a location not starting with "/": no path' => sub {
+  for my $location (
+    ' at ../x/script line 3.',
+    ' at bin/mcp-data line 3.',
+    ' at C:\\x\\run line 3.',
+    ' at (eval 12)[/x/Foo.pm:5] line 3.',
+  ) {
+    for my $lead ( 2000 - length($location) .. 1999 ) {
+      my $raw = ( 'y' x $lead ).$location." more text\n";
+      my $label = '"'.$location.'" cut after '.( 2000 - $lead ).' characters';
+      my $err = error_guarded($raw);
+      is code_of($err), 'embedding_failed', $label.': embedding_failed, no hang';
+      my $message = ( blessed $err ? $err->message : '' ) =~ s/y{10,}/y.../r;
+      unlike $message, qr{[/\\]}, $label.': no "/" or "\"';
+    }
+  }
+};
+
 done_testing;

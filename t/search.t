@@ -844,4 +844,49 @@ subtest '@INC list: cut through it, or with ")" in a directory: no path' => sub 
     'directory with ")"' );
 };
 
+#### error text: locations without "/" first, "line 3.5/", kept text (k27) ####
+
+subtest 'location kinds and kept text: search and sync, exact text' => sub {
+  my %case = (
+    # the safety net also takes a relative location with no end left
+    'relative, folder " line N", global destruction' => [
+      "boom at QZ/x line 5 QZ/F.pm line 7 during global destruction.\n", 'boom',
+    ],
+    # "line 3.5/lib" is no end: a folder name goes on after the dot
+    '"line 3.5/" inside the path'  => [ "boom at /opt/app line 3.5/lib/F.pm line 7.\n", 'boom' ],
+    'text after the location kept' => [ "boom at /QZ/F.pm line 3, <\$fh> line 3.\n", 'boom, <$fh> line 3.' ],
+    'text between two locations'   => [
+      "boom at /QZ/a line 3. Then more at /QZ/x line 4.\n", 'boom Then more',
+    ],
+    # every location goes in the main pass, so text after the second stays
+    'text after the second location kept' => [
+      "boom at /QZ/a line 3. Then more at /QZ/F.pm line 4, <\$fh> line 3.\n",
+      'boom Then more, <$fh> line 3.',
+    ],
+  );
+  for my $label ( sort keys %case ) {
+    my ( $raw, $want ) = @{ $case{$label} };
+    my ( $data_dir, $backend ) = setup();
+    my ( $code, $message, $reasons ) = messages_of( search_failing_with( $backend, sub { die $raw } ) );
+    is $code, 'embedding_failed', $label.': search -> embedding_failed';
+    is $message, 'embedding the search text failed: '.$want, $label.': search, exact message';
+    is_deeply $reasons, [ ( 'embedding failed: '.$want ) x 3 ], $label.': sync, exact warnings'
+      or diag explain $reasons;
+  }
+};
+
+subtest 'cut at 2000 characters through a location not starting with "/": no path' => sub {
+  for my $location (
+    ' at ../x/script line 3.',
+    ' at bin/mcp-data line 3.',
+    ' at C:\\x\\run line 3.',
+    ' at (eval 12)[/x/Foo.pm:5] line 3.',
+  ) {
+    for my $lead ( 2000 - length($location) .. 1999 ) {
+      path_free_messages_ok( ( 'y' x $lead ).$location." more text\n",
+        '"'.$location.'" cut after '.( 2000 - $lead ).' characters' );
+    }
+  }
+};
+
 done_testing;
