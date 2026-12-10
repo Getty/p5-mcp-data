@@ -1,0 +1,37 @@
+---
+claimed_at: 2026-12-10T03:38:26Z
+claimed_by: p5-mcp-data
+class: standard
+completed: 2026-12-10T03:38:25Z
+created: 2026-12-10T03:09:17Z
+id: 34
+priority: medium
+started: 2026-12-10T03:38:25Z
+status: done
+tags:
+- docs
+title: POD aller Module durchgehen
+updated: 2026-12-10T03:38:26Z
+---
+
+Wunsch des Inhabers: alle Dokumentation durchgehen und perfekt machen. POD in lib/ und bin/mcp-data: stimmt jede Aussage mit dem Code, einheitliche Begriffe ueber alle Module, SYNOPSIS lauffaehig, L<>-Links gueltig, nichts Veraltetes. Vier doc-writer parallel nach Dateigruppen, nur POD-Bloecke. Check: podchecker auf dem dzil-build (gewebte POD), prove -lr t, dzil test.
+
+2026-12-10 03:12 doc-writer (Type/Filter/Error POD): claims checked against code with probes; Type/Filter rules hold (JSON 5.0 and 1e2 decode to whole numbers, accepted as integer; text 5.0 refused). Fixing: SYNOPSIS of all three not runnable, Type examples use kontakt/firma vs contact/company in MCP::Data, Error codes list does not name the throwing module although MCP::Data/ERRORS says it does.
+
+2026-12-10 03:12 probe
+
+2026-12-10 03:12 doc-writer (backend group: Role/Backend.pm, Role/Backend/Vectors.pm, Backend/YAML.pm, Test/Backend.pm; the 'probe' note above is mine, a test write): claims checked against code and a probe run; YAML file examples match real output. Fixing: Vectors POD says every id is checked (nearest_vectors ids are not), contract-test coverage of vector errors overstated, missing invalid_argument cases (model a reference, NaN/Inf, save_type/find_records without a type object), find_records data normalization, YAML unreadable reasons and re-check on write; examples to contact/company as in MCP::Data.
+
+2026-12-10 03:16 doc-writer part Type/Filter/Error done (POD only, code lines verified unchanged against HEAD; files staged). Type: SYNOPSIS contact/company (as MCP::Data) and runnable with shown output; throw vs return methods named; integer/number/ref rows sharpened (007->7, no +5/5., ref as number, JSON 5.0/1e2 and YAML 5.0 accepted); from_definition throw order; check_record non-hash. Filter: runnable SYNOPSIS; id value checked as string (7 != 0007); in empty list, exists, sort compare, sort unknown keys, limit/offset digits-only text, never capped; Search uses matches. Error: runnable SYNOPSIS; Codes list now names the throwing module for each code (MCP::Data links L<MCP::Data::Error/Codes> for that). Checks: SYNOPSIS run, outputs match comments; scratch clone dzil build ok, podchecker 0 errors on built files, all L<> targets resolve; dzil test PASS (24 files, 556 tests); prove -lr -It/lib t in repo PASS (22 files, 545 tests), no skips.
+
+Teil MCP::Data und Teil Type/Filter/Error fertig (gebaut 0 Fehler, dzil 556). Backends und Search/Embedder/bin laufen noch. (Handoff durch einen doc-writer war zu frueh, zurueckgenommen.)
+
+2026-12-10 03:21 Backend group POD done (Role/Backend.pm, Role/Backend/Vectors.pm, Backend/YAML.pm, Test/Backend.pm), POD only, code lines verified unchanged (POD-stripped diff against HEAD), files staged. Checked in a scratch clone: dzil build, podchecker on the 4 woven files OK, dzil test PASS (24 files, release-changes skipped as release-only); prove -lr -It/lib t in repo PASS (22 files, 545 tests). SYNOPSES run (Role ones compile and compose; Test::Backend YAML example passes). Term conflicts for the other writers: plz (Type.pm, README) vs zip in YAML.pm; kontakt/firma left in Type.pm and Filter.pm while MCP::Data and these files use contact/company. Code notes: put_vector/delete_vector check ids, nearest_vectors ids are not checked; contract test does not cover unreadable_record or invalid_argument of reset_vectors/nearest_vectors.
+
+Alle vier Teile fertig. Schritt: Angleichung (Beispielnamen contact/company statt kontakt/firma, zip statt plz, ATTRIBUTES/METHODS-Ueberschriften in Type/Filter/Search/Embedder/Error), README mit k33. Dann Review.
+
+Angleichung fertig (177 Links ok, gebaut 0 Fehler, dzil 556). Review zusammen mit k33 und der Skill mcp-data-core.
+
+Review: bestanden (285 Links, kein Code geaendert, dzil 556). Skill mcp-data-core korrigiert (S1-S4). Commit mit k33.
+
+Committed in 9ebfcad (with k33); dzil test on a clone of cb4db94: PASS, 24 files, 556 tests
