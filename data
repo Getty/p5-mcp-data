@@ -1,0 +1,26 @@
+---
+claimed_at: 2026-12-10T00:24:50Z
+claimed_by: p5-mcp-data
+class: standard
+completed: 2026-12-10T00:24:50Z
+created: 2026-12-10T00:17:36Z
+id: 27
+priority: medium
+started: 2026-12-10T00:24:50Z
+status: done
+tags:
+- tests
+- security
+title: 'error_text: Testluecken nach k25'
+updated: 2026-12-10T00:24:50Z
+---
+
+Aus k25 Review 2 (Code richtig, Tests zu schwach): (1) Sicherheitsnetz nur mit Pfaden ab '/' getestet; Mutant 'Netz nur fuer / und \' ueberlebt und leckt relative Pfade, C:\ und (eval N)[...] - 'during global destruction' und die 2000-Zeichen-Schnittschleife fuer einen relativen und einen C:\-Ort ergaenzen; (2) Schutz gegen 'line 3.5/lib/F.pm' (Punkt mit Wort nach line N) ungetestet; (3) dass ', <$fh> line 3.' und Text zwischen Orten erhalten bleiben, ist nicht geprueft (Mutant ohne /g ueberlebt). Mutanten-Skripte: Scratchpad rev-k25b.
+
+Schritt 1: test-writer, nur t/embedder.t und t/search.t.
+
+Tests fertig: M16, M21, M23 gefangen; prove 516, dzil test 527 gruen. Review.
+
+Review: bestanden (dzil test 527; M16, M21, M23 jetzt gefangen). Rest M19 ('C:run' ohne Schraegstrich) nur Notiz, keine Karte.
+
+2026-12-10 00:24 Committed 31b65ef (t/embedder.t, t/search.t); dzil test on clean HEAD copy: 527 green, PASS.
