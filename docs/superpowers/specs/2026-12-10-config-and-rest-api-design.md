@@ -136,11 +136,11 @@ die das MCP-Werkzeug bekäme. Damit gelten dieselben Prüfungen und dieselben Fe
 
 - Antwortkörper bei Erfolg: das `result` des Werkzeugs, unverändert. Bei Fehler:
   `{"error": {"code", "message", "details"}}`.
-- Statuscodes: `400` für `invalid_*` und `dangling_ref`; `401` ohne gültige Zugangsdaten
+- Statuscodes: `400` für `invalid_*`, `dangling_ref` und `not_searchable`; `401` ohne gültige Zugangsdaten
   (mit `WWW-Authenticate`); `403` für `read`-Schlüssel bei Schreibzugriff (`access_denied`), `schema_locked`
   und `type_protected`; `404` für `unknown_type`, `unknown_record`, unbekannte Route;
   `409` für `record_exists`, `type_not_empty`, `type_referenced`, `type_incompatible`;
-  `502` für `embedding_failed`; `500` für `internal` (fester Text, Einzelheiten nur ins
+  `502` für `embedding_failed`; `500` für `unreadable_type` und `unreadable_record` (kaputte Datei auf dem Server, Meldung bleibt sichtbar) und für `internal` (fester Text, Einzelheiten nur ins
   Log, wie bei MCP: kein Pfad erreicht je den Client).
 - Ohne `keys` und `users` startet die API nur auf einer Loopback-Adresse (`127.0.0.1`,
   `::1`, `localhost`); auf jeder anderen Adresse ist das ein Startfehler.
