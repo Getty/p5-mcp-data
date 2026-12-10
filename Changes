@@ -23,7 +23,9 @@ Revision history for MCP-Data
     back as tool results with an error code and one line per detail, each
     detail once (a message that only repeats them gives their count, e.g.
     "invalid_data: 1 problem"). The description of every required parameter
-    starts with "Required.". type_delete refuses a type that other types
+    starts with "Required.". A record id may also be sent as a whole JSON
+    number from 0 up and is used as its decimal text, so 1984 is the id
+    "1984". type_delete refuses a type that other types
     refer to and names every one of them; record_delete leaves refs from
     other records in place and says so. A type whose stored
     definition cannot be read gives unreadable_type; type_list and

@@ -207,9 +207,9 @@ sub _build__search {
 #### Tool table
 
 # Each spec: name, description, annotations, parameters (an ordered list of
-# { name, kind, required, description }; kind is text, object or list) and
-# method, the method that runs the tool with the checked arguments. Later
-# cards add their specs here, and only here.
+# { name, kind, required, description }; kind is text, id, object, list or
+# any) and method, the method that runs the tool with the checked arguments.
+# Later cards add their specs here, and only here.
 sub tool_specs {
   my ( $self ) = @_;
   return (
@@ -354,7 +354,7 @@ sub _record_tool_specs {
   };
   my $id_param = {
     name        => 'id',
-    kind        => 'text',
+    kind        => 'id',
     required    => 1,
     description => 'Record id, matching ^[a-z0-9][a-z0-9_-]{0,63}$.',
   };
@@ -597,6 +597,7 @@ sub _check_arguments {
     my $kind = $p->{kind};
     my $fits = $kind eq 'any' ? 1
       : $kind eq 'text' ? $self->_is_text($value)
+      : $kind eq 'id'     ? $self->_is_text($value) || $self->_is_whole($value)
       : $kind eq 'object' ? ref $value eq 'HASH'
       : $kind eq 'list'   ? ref $value eq 'ARRAY'
       : croak __PACKAGE__.'->_check_arguments unknown parameter kind '.$kind;
@@ -604,7 +605,7 @@ sub _check_arguments {
       push @details, { field => $p->{name}, reason => 'must be '.( $kind eq 'object' ? 'an object' : $kind eq 'list' ? 'a list' : 'text' ) };
       next;
     }
-    $checked{ $p->{name} } = $value;
+    $checked{ $p->{name} } = $kind eq 'id' ? ''.$value : $value;
   }
   $self->_throw( invalid_argument => join( '; ', map { $_->{field}.': '.$_->{reason} } @details ), \@details )
     if @details;
@@ -618,6 +619,14 @@ sub _is_text {
   return 0 unless defined $value && !ref $value;
   my $flags = B::svref_2object( \$value )->FLAGS;
   return ( $flags & ( B::SVp_IOK() | B::SVp_NOK() ) ) && !( $flags & B::SVp_POK() ) ? 0 : 1;
+}
+
+# A record id may also come as a JSON number: a client sends a digits-only id
+# so, as the schema names no type (k32). Only a whole number >= 0 counts; its
+# decimal text is the id. A boolean or 1e+20 never reads as digits.
+sub _is_whole {
+  my ( $self, $value ) = @_;
+  return defined $value && !ref $value && $value =~ /\A[0-9]+\z/ ? 1 : 0;
 }
 
 sub _show {
@@ -915,7 +924,10 @@ The arguments of a tool are an object. An argument set to C<null> counts as not 
 An argument the tool does not have, a missing required one, and one of the wrong form
 (text, object or list, as given below) are refused together, with code
 C<invalid_argument> and one detail per argument. Text means a JSON string: C<5> is no
-text, C<"5"> is.
+text, C<"5"> is. A record C<id> is the one exception: it also takes a whole JSON number
+from C<0> up and uses its decimal text, so C<1984> is the id C<"1984"> and C<1> is
+C<"1">, never C<"0001">. Any other number, such as C<-1> or C<1.5>, and C<true> or
+C<false> are refused with C<must be text>.
 
 The C<inputSchema> of each tool names its parameters with a description and nothing
 else, no types and no list of required ones. That is on purpose: L<MCP::Server> answers
@@ -1020,9 +1032,10 @@ Result: C<< { "deleted": "<name>" } >>, plus C<warnings> when another type was s
 
   { "type": "contact", "data": { "name": "Ada Lovelace", "company": "analytical" } }
 
-Arguments: C<type> (text, required), C<data> (object, required), C<id> (text). Without
-C<id> the backend picks the next free number (C<0001>, C<0002>, ...; see
-L<MCP::Data::Role::Backend/create_record>); an C<id> that is taken is C<record_exists>.
+Arguments: C<type> (text, required), C<data> (object, required), C<id> (text or
+number). Without C<id> the backend picks the next free number (C<0001>, C<0002>, ...;
+see L<MCP::Data::Role::Backend/create_record>); an C<id> that is taken is
+C<record_exists>.
 
 C<data> is checked as a whole against the type: unknown fields, missing required fields
 and wrong values are C<invalid_data>, one detail per field. Every ref field that is set
@@ -1033,7 +1046,7 @@ when the vector index could not be updated (L</SIMILARITY SEARCH>).
 
 =head2 record_get
 
-Arguments: C<type> (text, required), C<id> (text, required). Result:
+Arguments: C<type> (text, required), C<id> (text or number, required). Result:
 C<< { "record": {...} } >>.
 
 C<unknown_record> when there is no such record. A record file that cannot be read, or
@@ -1045,11 +1058,11 @@ targets may be gone.
 
   { "type": "contact", "id": "0001", "data": { "born": "1815-12-10", "tags": null } }
 
-Arguments: C<type> (text, required), C<id> (text, required), C<data> (object,
-required), a partial change: a named field gets the new value, a field set to C<null> is
-removed, fields not named stay. The merged record is checked as a whole, so removing a
-required field or naming an unknown one is C<invalid_data>. Only the ref fields the
-change names are checked for their target (L</REFERENCES>).
+Arguments: C<type> (text, required), C<id> (text or number, required), C<data>
+(object, required), a partial change: a named field gets the new value, a field set to
+C<null> is removed, fields not named stay. The merged record is checked as a whole, so
+removing a required field or naming an unknown one is C<invalid_data>. Only the ref
+fields the change names are checked for their target (L</REFERENCES>).
 
 C<unknown_record> when there is no such record, C<unreadable_record> when its file cannot
 be read.
@@ -1059,8 +1072,8 @@ C<warnings> as for L</record_create>.
 
 =head2 record_delete
 
-Arguments: C<type> (text, required), C<id> (text, required). C<unknown_record> when there
-is no such record.
+Arguments: C<type> (text, required), C<id> (text or number, required).
+C<unknown_record> when there is no such record.
 
 Refs of other records that point to the deleted record are neither checked nor changed:
 they stay and point to nothing.
