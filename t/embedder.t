@@ -362,13 +362,14 @@ subtest 'long first line, " at /a" without " line N": only the text before it' =
 };
 
 subtest 'long first line ending in a location: cut, no path' => sub {
-  my $raw = ( 'x' x 400_000 )." at /home/secret/Foo.pm line 3.\n";
+  # words, not one long word: the word the cut breaks off is dropped (k45)
+  my $raw = ( 'x ' x 200_000 )." at /home/secret/Foo.pm line 3.\n";
   my $err = error_of { embedder_returning( sub { die $raw } )->embed('x') };
   is code_of($err), 'embedding_failed', 'embedding_failed';
   my $message = blessed $err ? $err->message : '';
   ok length $message <= length($prefix) + 2000, 'message at most prefix + 2000 characters'
     or diag length $message;
-  like $message, qr/\A\Q$prefix\Ex+\z/, 'only the x are left';
+  like $message, qr/\A\Q$prefix\E(?:x )*x\z/, 'only the x are left';
   unlike $message, qr{/}, 'no "/"';
   unlike $message, qr/secret/, 'no part of the path';
 };
@@ -526,22 +527,98 @@ subtest 'error_text called directly: path replaced, URL kept' => sub {
 };
 
 subtest 'line of 2000 characters full of paths: no path left, no hang' => sub {
+  # one word over 2000 characters is the word the cut breaks off: dropped,
+  # nothing is left (k45)
   my %case = (
-    'absolute paths, spaced' => '/QZ/a/b ' x 400,
-    'one long relative word' => 'QZ/a' x 1000,
-    'backslash paths'        => 'C:\\QZ\\b ' x 400,
-    '"/" runs and words'     => 'a/' x 3000,
-    'quoted paths'           => '"/QZ/x", ' x 400,
+    'absolute paths, spaced' => [ '/QZ/a/b ' x 400,    qr/\[path\]/ ],
+    'one long relative word' => [ 'QZ/a' x 1000,       qr/\A\Q$prefix\Eunknown error\z/ ],
+    'backslash paths'        => [ 'C:\\QZ\\b ' x 400,  qr/\[path\]/ ],
+    '"/" runs and words'     => [ 'a/' x 3000,         qr/\A\Q$prefix\Eunknown error\z/ ],
+    'quoted paths'           => [ '"/QZ/x", ' x 400,   qr/\[path\]/ ],
   );
   for my $label ( sort keys %case ) {
-    my $raw = $case{$label}."\n";
+    my ( $fixture, $want ) = @{ $case{$label} };
+    my $raw = $fixture."\n";
     ok length $raw > 2000, $label.': fixture over 2000 characters';
     my $err = error_guarded($raw);
     is code_of($err), 'embedding_failed', $label.': embedding_failed, no hang';
     my $message = blessed $err ? $err->message : '';
-    like $message, qr/\[path\]/, $label.': paths replaced';
+    like $message, $want, $label.': paths replaced or the cut word dropped';
     unlike $message, qr{[/\\]}, $label.': no "/" or "\"' or diag substr( $message, 0, 120 );
     unlike $message, qr/QZ/, $label.': no part of a path';
+  }
+};
+
+#### error text: gaps left after k35 (k45) ####################################
+# (1) a "/" or "\" on one side of a word only is a path too; (2) only a word
+# that is an http(s) URL as a whole stays; (3) a "/" or "\" with no word
+# character beside it inside a word is a path too; (4) the word the cut at
+# 2000 characters breaks off is dropped; (5) a kept URL loses "user:password@"
+# and everything from "?" or "#".
+
+subtest 'gaps after k35: exact message' => sub {
+  my %case = (
+    '(1) "/" after the word only'  => [ "cannot create cache/ dir\n",       'cannot create [path] dir' ],
+    '(1) "\\" after the word only' => [ "cannot create cache\\ dir\n",      'cannot create [path] dir' ],
+    '(1) "/" before the word only' => [ "cannot create /cache dir\n",       'cannot create [path] dir' ],
+    '(2) URL with a path after it' => [
+      qq{GET "https://h/"/home/QZ/k failed\n}, 'GET "[path] failed',
+    ],
+    '(2) URL with "\\" in it'      => [ "GET https://h/x\\QZ\\k failed\n",  'GET [path] failed' ],
+    '(2) whole URL still kept'     => [
+      "GET https://api.example.com/v1/embed failed\n", 'GET https://api.example.com/v1/embed failed',
+    ],
+    '(3) "-/-" inside a word'      => [ "bad data-/-QZ here\n",             'bad [path] here' ],
+    '(3) ")/(" inside a word'      => [ "open Backup(1)/(QZ).pem failed\n", 'open [path] failed' ],
+    '(3) "=/" at the word end'     => [ "set file=/ now\n",                 'set [path] now' ],
+    '(5) user:password@ removed'   => [
+      "GET https://me:QZpass\@h.example/v1 failed\n", 'GET https://h.example/v1 failed',
+    ],
+    '(5) user@ removed'            => [ "GET http://QZ\@h/x failed\n",      'GET http://h/x failed' ],
+    '(5) query removed'            => [
+      "GET https://h.example/v1?key=QZ&x=1 failed\n", 'GET https://h.example/v1 failed',
+    ],
+    '(5) fragment removed'         => [ "GET https://h/v1#QZ failed\n",     'GET https://h/v1 failed' ],
+    '(5) punctuation around kept'  => [ "see (https://h/x?k=QZ).\n",        'see (https://h/x).' ],
+    '(5) all of it, path after "?"' => [
+      "GET https://u:QZ\@h/v1?k=/home/QZ#/QZ failed\n", 'GET https://h/v1 failed',
+    ],
+    # k45 review 1: the "@" at the word end is userinfo, not punctuation
+    '(5) userinfo at the word end'   => [ "bad URL https://u:QZpass\@ in config\n", 'bad URL [path]@ in config' ],
+    '(5) quoted userinfo at the end' => [ qq{bad URL "https://u:QZpass\@"\n},      'bad URL "[path]@"' ],
+    '(5) "@" in the password'        => [ "GET https://u:p\@QZss\@h/v1 failed\n",   'GET https://h/v1 failed' ],
+    # a URL with no host is a path
+    '(2) no host, "///"'             => [ "GET https:///home/QZ/.ssh/id_rsa x\n", 'GET [path] x' ],
+    '(2) no host, http'              => [ "GET http:///etc/QZ x\n",               'GET [path] x' ],
+    '(2) no host after userinfo'     => [ "GET https://u:QZ\@/home/x x\n",        'GET [path] x' ],
+    '(2) "HTTPS://" kept'            => [ "GET HTTPS://QZ:pw\@H/x failed\n",      'GET HTTPS://H/x failed' ],
+    '(2) "%" and "+" kept'           => [ "GET https://h/a%2Fb+c failed\n",       'GET https://h/a%2Fb+c failed' ],
+  );
+  for my $label ( sort keys %case ) {
+    my ( $raw, $want ) = @{ $case{$label} };
+    my $err = error_of { embedder_returning( sub { die $raw } )->embed('x') };
+    is code_of($err), 'embedding_failed', $label.': embedding_failed';
+    is blessed $err ? $err->message : '', $prefix.$want, $label.': exact message';
+  }
+};
+
+subtest '(4) the word the cut at 2000 characters breaks off is dropped' => sub {
+  my $lead = 'y ' x 999;    # 1998 characters
+  my %case = (
+    # the cut falls right before the "/": "QZ" alone looks like no path
+    'cut before a separator' => [ $lead."QZ/secret/k more\n", join( ' ', ('y') x 999 ) ],
+    'cut inside a word'      => [ $lead."aQZbc more\n",       join( ' ', ('y') x 999 ) ],
+    # the white space before the dropped word goes with it
+    'spaces before the cut word' => [ 'y'.( ' ' x 1997 )."QZ/secret more\n", 'y' ],
+    # the 2001st character is a space: the last word is whole and stays
+    'cut at a word end'      => [ $lead."ok /QZ/secret\n",    $lead.'ok' ],
+    'no cut: last word kept' => [ "y QZ\n",                   'y QZ' ],
+  );
+  for my $label ( sort keys %case ) {
+    my ( $raw, $want ) = @{ $case{$label} };
+    my $err = error_of { embedder_returning( sub { die $raw } )->embed('x') };
+    is code_of($err), 'embedding_failed', $label.': embedding_failed';
+    is blessed $err ? $err->message : '', $prefix.$want, $label.': exact message';
   }
 };
 

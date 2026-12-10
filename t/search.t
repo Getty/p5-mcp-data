@@ -775,7 +775,8 @@ subtest 'long first line: search and sync cut to 2000 characters, no path' => su
     # follows; from the first such " at " to the end everything goes. The
     # hang guard covers the line that once took quadratic time.
     'no location'        => [ ( 'x at /a line x' x 30_000 )."\n", qr/\Ax\z/, 1 ],
-    'ends in a location' => [ ( 'x' x 400_000 )." at /home/secret/Foo.pm line 3.\n", qr/\Ax+\z/, 0 ],
+    # words, not one long word: the word the cut breaks off is dropped (k45)
+    'ends in a location' => [ ( 'x ' x 200_000 )." at /home/secret/Foo.pm line 3.\n", qr/\A(?:x )*x\z/, 0 ],
   );
   for my $label ( sort keys %case ) {
     my ( $raw, $want, $guard ) = @{ $case{$label} };
@@ -912,6 +913,12 @@ subtest 'paths in the message text: search and sync, exact text' => sub {
       "Can't connect to https://api.example.com/v1/embeddings",
     ],
     'location removal still first' => [ "boom at /x/F.pm line 3.\n", 'boom' ],
+    # k45: a one-sided or lone separator is a path; a kept URL loses its
+    # user:password@ and query
+    '"/" on one side, inside a word' => [ "cannot create cache/ or data-/-QZ\n", 'cannot create [path] or [path]' ],
+    'URL without user and query'   => [
+      "GET https://u:QZ\@h.example/v1?key=QZ failed\n", 'GET https://h.example/v1 failed',
+    ],
   );
   for my $label ( sort keys %case ) {
     my ( $raw, $want ) = @{ $case{$label} };

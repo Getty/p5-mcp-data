@@ -177,8 +177,16 @@ sub error_text {
   my $nl   = index $text, "\n";
   $text = substr $text, 0, $nl if $nl >= 0;    # first line, no stack trace
   # Cut before any regex: the patterns below grow quadratic with the length.
+  # The word the cut breaks off is dropped, it may be the start of a path, and
+  # so is the white space before it (k45).
+  if ( length $text > 2000 ) {
+    my $end = 2000;
+    $end-- while $end > 0 && substr( $text, $end, 1 ) =~ /\S/;
+    $end-- while $end > 0 && substr( $text, $end - 1, 1 ) =~ /\s/;
+    $text = substr $text, 0, $end;
+  }
   # The leading space lets a location at the very start match " at ".
-  $text = ' '.substr $text, 0, 2000;
+  $text = ' '.$text;
   $text =~ s/ ?\(\@INC.*//;    # no @INC directories, even one with ")" in its name
   # Moo: " at reader X (defined at FILE line N) line M."
   $text =~ s/ at (?:(?! at )[^()])*? \(defined at .*? line \d+\)(?: line \d+)?\.?//g;
@@ -199,19 +207,29 @@ sub error_text {
   return length $text ? $text : 'unknown error';
 }
 
-# One word of error text: "[path]" in place of its core when that is path-like,
-# the punctuation around the core kept. An http(s) URL stays whole. No regex
-# here can backtrack over the word more than once.
+# One word of error text: "[path]" in place of its core when that holds a "/"
+# or "\", the punctuation around the core kept. A core that is an http(s) URL
+# as a whole stays, without "user:password@" and without everything from "?"
+# or "#" (k45). No regex here can backtrack over the word more than once.
 sub _path_word {
   my ( $self, $word ) = @_;
   my ( $start, $end ) = ( 0, length $word );
   $start++ while $start < $end && substr( $word, $start, 1 ) =~ /[^\w\/\\~.]/;
   $end-- while $end > $start && substr( $word, $end - 1, 1 ) =~ /[^\w\/\\]/;
   my $core = substr $word, $start, $end - $start;
-  return $word if $core =~ m{\Ahttps?://}i;
-  # Also a "/" or "\" on just one side of a word: "lib/" or "data\" is what is
-  # left of a path the cut at 2000 characters broke off.
-  return $word unless $core =~ m{ \A (?: [/\\] | ~/ | \.\.?[/\\] | [A-Za-z]:[/\\] ) | \w[/\\] | [/\\]\w }x;
+  # The URL is read before the punctuation at the end is set aside: the "@" of
+  # "https://user:password@" would go with it.
+  if ( my ( $scheme, $rest ) = substr( $word, $start ) =~ m{\A(https?://)([^?#]*)}i ) {
+    $rest =~ s{\A[^/]*\@}{};    # user:password@
+    my $rest_end = length $rest;
+    $rest_end-- while $rest_end > 0 && substr( $rest, $rest_end - 1, 1 ) =~ /[^\w\/\\]/;
+    $rest = substr $rest, 0, $rest_end;
+    return substr( $word, 0, $start ).'[path]'.substr( $word, $end )
+      unless $rest =~ m{\A\w};    # no host: "https:///home/x"
+    return substr( $word, 0, $start ).$scheme.$rest.substr( $word, $end )
+      if $rest =~ m{\A[\w.\-~:/\@%+]*\z};
+  }
+  return $word unless $core =~ m{[/\\]};
   return substr( $word, 0, $start ).'[path]'.substr( $word, $end );
 }
 
@@ -220,8 +238,10 @@ sub _path_word {
   my $text = MCP::Data::Embedder->error_text($@);    # "request failed: 401"
 
 Returns the first line of an error without the file locations Perl adds, so that it can
-go to an AI client. Lines after the first are dropped, the first line is cut to 2000 characters, and everything from C<(@INC> to the
-end is dropped, so no C<@INC> directory comes through. Every location C<at FILE ... line N>
+go to an AI client. Lines after the first are dropped, and the first line is cut to 2000
+characters; when the cut is needed, the word it breaks off is dropped as well, since it may
+be the start of a path, so a single word longer than that leaves C<unknown error>.
+Everything from C<(@INC> to the end is dropped, so no C<@INC> directory comes through. Every location C<at FILE ... line N>
 is removed wherever it stands, also at the very start of the line, where the first word
 of FILE contains C</> or C<\> (C</x/Y.pm>, C<bin/mcp-data>, C<./x>, C<C:\x\run>), starts
 with a drive C<X:> or with C<(eval>, or FILE is a file ending in C<.pm>, C<.pmc>, C<.pl>
@@ -241,15 +261,20 @@ such as Perl's C<< , <$fh> line 3. >>, stays. Returns C<unknown error> when noth
 left.
 
 A path that is part of the message itself is replaced by C<[path]> after the locations
-are gone: every word that starts with C</> or C<\> (so also C<\\server>), C<~/>, C<./>,
-C<../>, or a drive C<X:\> or C<X:/>, and every word with a C</> or C<\> next to a word
-character (C<lib/Foo.pm>, C<data\x>, also C<lib/> as the cut at 2000 characters can
-leave it). Quotes, brackets and punctuation around the path stay:
+are gone: every word with a C</> or C<\> anywhere in it, once the quotes, brackets and
+punctuation around it are set aside (C</x/key>, C<\\server>, C<C:\x>, C<lib/Foo.pm>,
+C<cache/>, C<data-/-x>, C<file=/>). So a model name such as C<nomic-ai/nomic-embed-text>
+becomes C<[path]> too. The punctuation around the path stays:
 C<cannot open "/x/key": No such file> comes back as
-C<cannot open "[path]": No such file>. A word that is an C<http://> or C<https://> URL
-stays whole. Words are split at white space, so of a path with spaces in it each part
-that looks like a path is replaced, and a part between two spaces stays: of
-C</x/my secret notes/k> C<[path] secret [path]> is left.
+C<cannot open "[path]": No such file>. A word that as a whole is an C<http://> or
+C<https://> URL, made of letters, digits and C<. - _ ~ : / @ % +> only, stays, without
+its C<user:password@> and without everything from C<?> or C<#>:
+C<https://me:pw@api.example/v1?key=k> comes back as C<https://api.example/v1>. A URL
+with anything else in it, such as C<"https://h/"/x/k>, or with no host left once the
+C<user:password@> is gone, such as C<https:///x/k> or C<https://me:pw@>, is a path. Words are split at
+white space, so of a path with spaces in it each part that looks like a path is
+replaced, and a part between two spaces stays: of C</x/my secret notes/k>
+C<[path] secret [path]> is left.
 
 =cut
 

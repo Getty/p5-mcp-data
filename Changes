@@ -39,8 +39,10 @@ Revision history for MCP-Data
     delete; an index failure comes back as a warning in
     the result, never as a failed write. An error message from an engine or
     the YAML parser reaches the client as its first line, cut to 2000
-    characters, with every file location removed and every path inside the
-    text shown as [path].
+    characters (the word the cut breaks off dropped), with every file
+    location removed and every word holding a / or \ shown as [path]; only
+    a word that is a whole http(s) URL with a host stays, without
+    user:password@, query or fragment.
   - The mcp-data command runs the server over stdio on a YAML data
     directory (--dir); --embedding-engine, --embedding-model and
     --embedding-url set up the embedder. --config FILE reads a YAML
