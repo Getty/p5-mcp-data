@@ -33,9 +33,12 @@ YAML-Index. **[Owner]**
 
 ## Nicht im ersten Bau
 
-- HTTP-Transport (nur stdio).
-- Rechte, Mandanten, Authentifizierung.
-- Mehrere gleichzeitig schreibende Prozesse auf demselben Verzeichnis.
+- HTTP-Transport (nur stdio). MCP selbst bleibt bei stdio; eine REST-API als eigener Prozess
+  kam mit dem Entwurf vom 2026-12-10 (k41).
+- Rechte, Mandanten, Authentifizierung. Für die REST-API aufgehoben: API-Schlüssel und
+  Benutzer mit `read`/`write` (Entwurf 2026-12-10).
+- ~~Mehrere gleichzeitig schreibende Prozesse auf demselben Verzeichnis.~~ Aufgehoben: die
+  Schreibsperre `<dir>/.lock` (k40) erlaubt mehrere schreibende Prozesse auf einer Maschine.
 - Umbau vorhandener Datensätze bei einer Typänderung (siehe „Typ ändern").
 - Der DBIO-Treiber selbst.
 - Prüfung, ob ein gelöschter Datensatz noch von anderen referenziert wird.
