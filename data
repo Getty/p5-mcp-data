@@ -1,0 +1,34 @@
+---
+claimed_at: 2026-12-10T00:18:36Z
+claimed_by: p5-mcp-data
+class: standard
+completed: 2026-12-10T00:18:35Z
+created: 2026-12-09T22:45:36Z
+id: 25
+priority: low
+started: 2026-12-09T23:33:26Z
+status: done
+tags:
+- embedding
+- security
+title: 'Fehlertext: lange Zeilen und weitere Ortsformen'
+updated: 2026-12-10T00:18:36Z
+---
+
+Aus k18 Review 2: (1) quadratische Laufzeit der Strip-Regexe bei sehr langen ersten Zeilen (95 KB 2,4 s, 380 KB 34 s; HEAD genauso) - erste Zeile vorher auf feste Laenge kuerzen; (2) relative Orte ohne .pm/.pl/.t ('at bin/mcp-data line 3', './x', '../x/script', 'Foo.pmc') und ein Ordnername mit ' line N' kommen noch durch; (3) error_text gehoert vom Wesen her eher zu MCP::Data::Error.
+
+Dazu aus k18 Review 3: eine Meldung, die direkt mit 'at /only.pm line 1.' beginnt (ohne Leerzeichen davor), bleibt unveraendert.
+
+Dazu aus k26 Punkt 3: Dateiname mit Zeilenumbruch wird ohne Warnung uebergangen; macOS ._0001.yaml erzeugt Warnungen.
+
+Festlegungen Hauptsession: (1) erste Zeile vor den Regexen auf 2000 Zeichen kuerzen; (2) Ort = ' at ' + Token ohne Leerzeichen mit / oder \ oder Endung .pm/.pl/.t/.pmc, bis ' line N' -> entfernen; eine Meldung, die mit 'at <Pfad> line N' beginnt, ebenso; Ordnername mit ' line N': lieber zu viel entfernen; (3) error_text bleibt in Embedder (oeffentlich, dokumentiert) - Punkt geschlossen; (4) geht mit k16 (YAML.pm).
+
+Punkte 1-2 fertig: Embedder.pm (Kuerzen vor Regex, Moo-Regex nicht mehr quadratisch: 95 KB 3,2 s -> 0,006 s; relative Orte, Ort am Anfang, halbe Pfade nach dem Kuerzen); Tests in t/embedder.t, t/search.t. prove 508, dzil test 519 gruen. Review.
+
+Review 1: zurueck. (1) Ordnername mit ' line N' leckt noch (beim Kuerzen; und ohne Kuerzen bei '... line 7 during global destruction.'); (2) Kuerzen mitten in '/my line notes/' leckt den ganzen Pfad; (3) Zeit-Tests messen Wanduhr, unter Extremlast knapp; (4) Testluecken: blankes Foo.pmc, gekuerzte @INC-Liste, Alarm in der Schleife; (5) @INC-Ordner mit ')'. Festlegungen Hauptsession: Sicherheitsnetz nach den Regexen - ab dem ersten verbliebenen ' at ', dem ein Pfadanfang oder ein Wort mit / oder \ folgt, bis zum Ende alles weg; '(@INC' bis Zeilenende weg; Zeit-Tests: alarm 30 s nur als Haengeschutz, keine engen Wanduhr-Grenzen.
+
+Runde 1 behoben: Sicherheitsnetz, (@INC bis Zeilenende, Zeit-Tests nur Haengeschutz; fuzz 600k + fuzzcut 300k ohne Leck; prove 512, dzil test 523. Festlegung: blanke Datei- oder Paketnamen ohne / oder \ (at QZFoo.pm, at reader QZ::bar) sind kein Pfad. Review 2.
+
+Review 2: bestanden (dzil test 523; fuzz 800k + fuzzcut 300k ohne Leck). Testluecken als k27.
+
+2026-12-10 00:18 Committed in 3217cb9 (Embedder.pm, t/embedder.t, t/search.t, Changes: embedding entry names the 2000-character cut); point 4 in 1c4fc0f. dzil test on HEAD: 523 green.
