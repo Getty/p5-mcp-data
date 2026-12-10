@@ -1,0 +1,260 @@
+#!/usr/bin/env perl
+# PODNAME: mcp-data-api
+# ABSTRACT: Run the REST API of MCP::Data over HTTP on a YAML data directory
+
+use strict;
+use warnings;
+use Getopt::Long qw( GetOptions );
+use Mojo::IOLoop;
+use Mojo::Server::Daemon;
+use Mojo::URL;
+use Scalar::Util qw( blessed );
+use MCP::Data;
+use MCP::Data::Backend::YAML;
+use MCP::Data::Config;
+use MCP::Data::Embedder;
+use MCP::Data::REST;
+
+our $VERSION = '0.001';
+
+=synopsis
+
+  mcp-data-api --config /etc/mcp-data.yaml
+
+  mcp-data-api --config /etc/mcp-data.yaml --listen http://127.0.0.1:8080
+
+=description
+
+Runs the REST API of L<MCP::Data::REST> as a long-running HTTP server on the data
+directory of a configuration file, the same file and the same directory
+L<mcp-data> uses; both programs may run at the same time, the backend locks every
+write. The program ends on C<SIGTERM> or C<SIGINT>: it stops accepting connections,
+lets the requests in flight finish, and exits with status 0.
+
+The server speaks plain HTTP. To reach it from the network, put a reverse proxy with TLS
+in front of it.
+
+Without C<api.keys> and C<api.users> in the configuration anyone who reaches the server
+can read and change every record, so the program then only starts on a loopback
+address (C<127.0.0.0/8>, C<::1>, C<localhost>); any other address ends it with status
+2.
+
+Everything the program says goes to stderr: the address it listens on, the access log
+(one line per request, see L<MCP::Data::REST/Access log>) and the full text of
+unexpected errors.
+
+=cut
+
+my $USAGE = <<'USAGE';
+Usage: mcp-data-api --config FILE [--listen URL]
+
+  --config FILE   YAML configuration file (required)
+  --listen URL    address to listen on, such as http://127.0.0.1:3000;
+                  wins over api.listen of the file
+  --help          show this help
+  --version       show the version
+USAGE
+
+sub usage_error {
+  my ( $message ) = @_;
+  print STDERR 'mcp-data-api: '.$message."\n" if defined $message;
+  print STDERR $USAGE;
+  exit 2;
+}
+
+# One line per problem, without the usage. MCP::Data::Config keeps every
+# secret out of them.
+sub config_error {
+  my ( $file, $err ) = @_;
+  if ( blessed $err && $err->isa('MCP::Data::Error') ) {
+    print STDERR 'mcp-data-api: --config '.$file.': '.$err->code."\n";
+    print STDERR '- '.$_->{field}.': '.$_->{reason}."\n" for @{ $err->details || [] };
+  }
+  else {
+    print STDERR 'mcp-data-api: --config '.$file.': '.$err;
+  }
+  exit 2;
+}
+
+# A start the configuration or the address forbids: the reason, no usage.
+sub start_error {
+  my ( $message ) = @_;
+  print STDERR 'mcp-data-api: '.$message."\n";
+  exit 2;
+}
+
+sub is_loopback {
+  my ( $host ) = @_;
+  return 0 unless defined $host;
+  $host = lc $host;
+  return $host eq 'localhost' || $host eq '[::1]' || $host eq '::1'
+    || $host =~ /\A127(?:\.(?:25[0-5]|2[0-4][0-9]|1?[0-9]?[0-9])){3}\z/ ? 1 : 0;
+}
+
+my %opt;
+GetOptions(
+  \%opt,
+  'config=s',
+  'listen=s',
+  'help',
+  'version',
+) or usage_error();
+
+=head1 OPTIONS
+
+=opt --config FILE
+
+Required. The YAML configuration file, checked as described in L<MCP::Data::Config>.
+From it the program takes C<dir> (required there), C<schema>, C<types> and
+C<embedding> as L<mcp-data> does, and the section C<api>: C<listen>, C<keys>,
+C<users>, C<openapi> and C<swagger_ui> (see L<MCP::Data::REST>). A file that cannot be
+read or does not pass the check ends the program with status 2 and one line per problem
+on stderr; no line holds a key or a password.
+
+=opt --listen URL
+
+The address to listen on, an C<http://> or C<https://> URL with host and port, such as
+C<http://127.0.0.1:3000> or C<http://[::1]:3000>. It wins over C<api.listen> of the
+file; the default of both is C<http://127.0.0.1:3000>.
+
+=opt --help
+
+Prints the usage text to stdout and exits with status 0.
+
+=opt --version
+
+Prints C<mcp-data-api> and the version of L<MCP::Data> to stdout and exits with status
+0.
+
+=cut
+
+if ( $opt{help} ) {
+  print $USAGE;
+  exit 0;
+}
+
+if ( $opt{version} ) {
+  print 'mcp-data-api '.MCP::Data->VERSION."\n";
+  exit 0;
+}
+
+usage_error('unexpected argument: '.join(' ', @ARGV)) if @ARGV;
+usage_error('--config is required') unless defined $opt{config} && length $opt{config};
+
+my $config = eval { MCP::Data::Config->load( $opt{config} ) };
+config_error( $opt{config}, $@ ) unless $config;
+
+my $dir = $config->dir;
+config_error( $opt{config}, "dir is required\n" ) unless defined $dir && length $dir;
+
+my $api    = $config->api;
+my $listen = $opt{listen} // $api->{listen};
+my $url    = Mojo::URL->new($listen);
+start_error( 'listen address '.$listen.' must be an http:// or https:// URL with a host' )
+  unless ( $url->scheme // '' ) =~ /\Ahttps?\z/ && length( $url->host // '' );
+start_error( 'listen address '.$listen.' is no loopback address; without api.keys or api.users the API only listens on 127.0.0.1, ::1 or localhost' )
+  unless @{ $api->{keys} } || @{ $api->{users} } || is_loopback( $url->host );
+
+# Langertha is loaded only here, when an embedding is configured.
+my $embedder;
+if ( my $embedding = $config->embedding ) {
+  $embedder = eval {
+    MCP::Data::Embedder->from_options(
+      engine => $embedding->{engine},
+      model  => $embedding->{model},
+      url    => $embedding->{url},
+    );
+  };
+  config_error( $opt{config}, 'embedding.engine: '.$@ ) unless $embedder;
+}
+
+my $backend = eval { MCP::Data::Backend::YAML->new( dir => $dir ) };
+unless ($backend) {
+  print STDERR 'mcp-data-api: cannot use dir '.$dir.': '.$@;
+  exit 1;
+}
+
+# new brings the types of the file into the directory; one it cannot bring
+# there (stored records that do not fit) stops the program with the reasons.
+my $data = eval {
+  MCP::Data->new(
+    backend         => $backend,
+    schema          => $config->schema,
+    protected_types => $config->types,
+    $embedder ? ( embedder => $embedder ) : (),
+  );
+};
+unless ($data) {
+  my $err = $@;
+  if ( blessed $err && $err->isa('MCP::Data::Error') ) {
+    print STDERR 'mcp-data-api: cannot use dir '.$dir.': '.$err->code.': '.$err->message."\n";
+    print STDERR '- '.( $_->{field} // $_->{id} // '' ).': '.( $_->{reason} // '' )."\n" for @{ $err->details || [] };
+  }
+  else {
+    print STDERR 'mcp-data-api: cannot use dir '.$dir.': '.$err;
+  }
+  exit 1;
+}
+
+my $app = eval {
+  MCP::Data::REST->new(
+    data       => $data,
+    auth       => { keys => $api->{keys}, users => $api->{users} },
+    openapi    => $api->{openapi},
+    swagger_ui => $api->{swagger_ui},
+  );
+};
+config_error( $opt{config}, 'api: '.$@ ) unless $app;
+
+# The daemon directly, not the Mojolicious command layer, which reads @ARGV
+# and the environment. SIGTERM and SIGINT stop it gracefully: requests in
+# flight finish (docs/research/rest-api.md §1.4).
+# silent: the daemon would print its address to stdout.
+my $daemon = Mojo::Server::Daemon->new( app => $app, listen => [$listen], silent => 1 );
+unless ( eval { $daemon->start; 1 } ) {
+  print STDERR 'mcp-data-api: cannot listen on '.$listen.': '.$@;
+  exit 1;
+}
+print STDERR 'mcp-data-api: listening on '.$listen."\n";
+local $SIG{TERM} = local $SIG{INT} = sub { Mojo::IOLoop->stop_gracefully };
+# Perl runs a signal handler only when the event loop hands control back. With
+# Mojo::Reactor::EV an idle loop never does, so SIGTERM would wait for the
+# next request; a tick each second bounds that wait.
+Mojo::IOLoop->recurring( 1 => sub { } );
+Mojo::IOLoop->start;
+
+exit 0;
+
+=head1 CONFIGURATION
+
+A minimal file for a server on the network, with one key to read and one user to
+write; the secrets come from the environment:
+
+  dir: /srv/mcp-data
+  api:
+    listen: http://0.0.0.0:3000
+    keys:
+      - name: reporting
+        key_env: MCP_DATA_KEY_REPORTING
+        access: read
+    users:
+      - name: frank
+        password_env: MCP_DATA_PW_FRANK
+        access: write
+    swagger_ui: true
+
+=head1 EXIT STATUS
+
+0 after C<SIGTERM> or C<SIGINT>, and after C<--help> or C<--version>. 1 when the data
+directory cannot be used, also when a type of the configuration cannot be brought to its
+definition there, and when the server cannot listen on the address. 2 for a wrong
+command line (with the usage), and, without the usage, for a configuration file that cannot be read or does not pass
+its check, a file without C<dir>, an embedding engine that cannot be set up, a listen
+address that is no C<http://> or C<https://> URL, and a non-loopback address without
+C<api.keys> or C<api.users>, and C<api.swagger_ui> without C<api.openapi>.
+
+=seealso
+
+L<MCP::Data::REST>, L<MCP::Data::Config>, L<mcp-data>
+
+=cut
