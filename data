@@ -1,0 +1,38 @@
+---
+claimed_at: 2026-12-10T04:41:21Z
+claimed_by: p5-mcp-data
+class: standard
+completed: 2026-12-10T04:41:20Z
+created: 2026-12-10T03:50:31Z
+id: 38
+priority: high
+started: 2026-12-10T04:41:20Z
+status: done
+tags:
+- api
+- config
+title: Konfigurationsdatei (MCP::Data::Config, --config)
+updated: 2026-12-10T04:41:21Z
+---
+
+Bauplan docs/superpowers/plans/2026-12-10-config-and-rest-api.md, Aufgabe 1. Entwurf docs/superpowers/specs/2026-12-10-config-and-rest-api-design.md, Fakten docs/research/rest-api.md. Owner: 'einfach loslegen mit dem sicheren Weg'.
+
+2026-12-10 03:52 Tests staged: t/config.t (16 subtests, unit) and t/cli-config.t (7 subtests). Red before Config.pm: config.t dies 'Can't locate MCP/Data/Config.pm'; cli-config.t 5/7 fail (unknown option --config, --help lacks --config). Waiting for worker's interface to align field strings.
+
+2026-12-10 03:56 Worker: lib/MCP/Data/Config.pm (new, load/new, strict check -> invalid_config with field paths, secrets never in messages, YAML syntax errors only line/column), invalid_config in Error.pm code list, bin/mcp-data --config (CLI wins per setting; relative dir from the config file's directory; schema/types read+checked but not passed on: marked k39 spot in the MCP::Data->new call). prove -lr t: 24 files, 576 tests PASS; dzil test in a clone with staged tree: 26 files, 588 tests PASS. Staged, not committed.
+
+2026-12-10 03:56 Done: Config.pm + --config wired; t/config.t and t/cli-config.t (test-writer) green; prove -lr t PASS, dzil test (clone) PASS. Open for k39: schema/types not yet passed to MCP::Data.
+
+Review 1: zurueck. Code (worker, nur Config.pm): Feldpfad types.NAME.fields.FIELD; YAML-Fehler im Line/Column-Format mit Position; YAML::PP-Warnungen abfangen (Geheimnis auf stderr); load('') als invalid_config; UTF-8-Fehler richtig benennen. Tests (test-writer): relativer dir, CLI-Vorrang fuer embedding, m6-m12, plus die Code-Punkte. Punkt 6 (Bedienfehler) bleibt so.
+
+Runde 2 Code fertig (5 Punkte, 599 gruen). Warten auf Tests.
+
+Runde 2 Tests fertig (alle Mutanten gefangen, prove 602, dzil 613). Review 2.
+
+Review 2: zurueck (2. Mal), nur Tests: (1) Rueckfalltext 'not valid YAML' wieder testen (Alias ohne Anker 'key: *SECRET': kein Geheimnis, kein / und kein .pm); (2) gueltiges Dokument mit '%FOO' muss invalid_config 'unknown directive' liefern. Code ist richtig.
+
+Runde 3 Tests fertig: m1_rawyaml und n3 gefangen, alle anderen weiter (m5 ueber cli-config.t). Review 3.
+
+Review 3: bestanden (dzil 604, alle Mutanten gefangen, Leak-Probe sauber). Commit folgt.
+
+Committed 4112603 (Config.pm, bin/mcp-data, Error.pm, t/config.t, t/cli-config.t, Changes). dzil test on fresh clone of HEAD: 28 files, 613 tests, PASS.
