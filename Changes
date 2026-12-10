@@ -62,3 +62,5 @@ Revision history for MCP-Data
     a lock on the file .lock in the data directory. On a data directory the
     server may only read, record_search fails with internal like the
     writing tools; the reading tools still work.
+  - MCP::Data::OpenAPI builds an OpenAPI 3.1.0 document from the live types
+    and tools, for the coming REST API.
