@@ -1,0 +1,25 @@
+---
+claimed_at: 2026-12-10T04:58:54Z
+claimed_by: p5-mcp-data
+class: standard
+completed: 2026-12-10T04:58:53Z
+created: 2026-12-10T03:22:18Z
+id: 36
+priority: medium
+started: 2026-12-10T04:58:53Z
+status: done
+tags:
+- robustness
+title: 'new: interne Attribute absichern, Backend-Rolle pruefen'
+updated: 2026-12-10T04:58:54Z
+---
+
+Aus k34 (Doku MCP::Data): (1) server, _tools, _search sind lazy, aber per new setzbar (kein init_arg => undef); _search per new umgeht die Pruefung Embedder ohne Vektor-Backend. (2) new prueft nicht, dass backend MCP::Data::Role::Backend macht. (3) error_class mit Unterklasse: _error_hash prueft isa(error_class), so werden MCP::Data::Error aus Type/Filter/Backend zu internal. Check: prove -lr t, dzil test.
+
+Entscheidungen: server/_tools/_search mit init_arg => undef; new prueft backend->DOES('MCP::Data::Role::Backend') (invalid_argument); _error_hash prueft isa MCP::Data::Error (nicht error_class), damit Unterklassen-error_class nichts kaputt macht.
+
+Fertig: init_arg undef, blessed+DOES-Pruefung, isa MCP::Data::Error an 6 Stellen; t/tools-new.t (12 Subtests, rot auf HEAD). Gleiches Muster in Backend/YAML.pm und Search.pm -> k37. Review.
+
+Review: bestanden (dzil 629 auf dc3024b, Live-MCP ok). Testluecken als k49.
+
+2026-12-10 04:58 Committed as 1e7825e (lib/MCP/Data.pm, t/tools-new.t, Changes). dzil test on a fresh clone of 1e7825e: Files=30, Tests=629, PASS.
