@@ -1,0 +1,32 @@
+---
+claimed_at: 2026-12-10T03:57:58Z
+claimed_by: p5-mcp-data
+class: standard
+completed: 2026-12-10T03:57:58Z
+created: 2026-12-10T03:22:17Z
+id: 35
+priority: high
+started: 2026-12-10T03:57:58Z
+status: done
+tags:
+- security
+- errors
+title: Pfade im Meldungstext erreichen den Client
+updated: 2026-12-10T03:57:58Z
+---
+
+Aus k34 (Doku Embedder): error_text entfernt 'at FILE line N', aber ein Pfad im Meldungstext selbst bleibt: 'cannot open /home/me/secret.key: No such file' kommt ganz beim Client an. Regel: kein Pfad erreicht je den Client. Ziel: jede Stelle, an der fremder Fehlertext (Engine, Dateisystem, YAML::PP) zum Client geht, pruefen; Pfade im Text entfernen oder den Text ersetzen. Mit Fuzz wie in k25. Check: prove -lr t, dzil test.
+
+Entscheidung: pfadartige Woerter im uebrigen Text (beginnend mit /, ~/, ./, ../, X:\ oder \\, oder mit / bzw. \ zwischen Wortteilen) werden durch '[path]' ersetzt; http(s)-URLs bleiben. Erst alle Stellen finden, an denen fremder Text zum Client geht. Worker + test-writer parallel.
+
+2026-12-10 03:40 Worker audit: foreign text reaches the client in exactly two places: Embedder error_text (embed, from_options load/build; Search._reason passes through it) and Backend::YAML _yaml_reason (YAML::PP message incl. its 'YAML : "<file line>"' snippet; only 'at FILE line N' stripped, not routed through error_text). Everything else is fixed text or our own messages (Data._error_hash -> internal, Search._index_reason/_unindex fixed text, _read_yaml 'cannot be read'). Fix: path scrub in error_text, _yaml_reason routed through error_text.
+
+2026-12-10 03:40 test-writer: k35 tests in t/embedder.t, t/search.t, t/tools-search.t (exact [path] texts, URL kept, location first, 2000-char lines of paths under the 30 s guard, client text of record_create warning and record_search error). Red on HEAD lib: embedder.t 3/39, search.t 3 subtests, tools-search.t 1/12; unchanged-behaviour cases pass. Waiting for the worker's Embedder.pm change.
+
+2026-12-10 03:45 test-writer: green on the worker's staged Embedder.pm/Backend::YAML change. Tests (staged): t/embedder.t, t/search.t, t/tools-search.t, plus t/backend-yaml-find.t for the YAML::PP quoted line (the worker routed _yaml_reason through error_text). Red on HEAD lib: embedder.t 3/39, search.t 3 subtests, tools-search.t 1/12, backend-yaml-find.t 1/5; green now. prove -lr t: 22 files, 553 tests, PASS. dzil test (scratch clone of the staged tree): 24 files, 564 tests, PASS.
+
+2026-12-10 03:46 Worker step done (staged, not committed): Embedder error_text replaces path-like words with [path] after the location removal (new _path_word, linear, punctuation kept, http(s) URLs whole); Backend::YAML _yaml_reason now goes through error_text (YAML::PP snippet line could quote a path). POD of error_text updated. Rule slightly wider than the decision text (my choice): also a word starting with a single / or \, or with / or \ on one side of a word char ('lib/', 'data\') - the fuzz showed such fragments left by the 2000-char cut. Checks: prove -lr t PASS (553), dzil test in clone PASS (564), fuzz 3 seeds x 20000 lines: 0 leaks, ~0.25 ms/call mean. Test-writer's t/ changes fail on HEAD lib (8 asserts), pass now. Not handed to review: waiting for test-writer step.
+
+Review: bestanden (dzil 564, 100k Fuzz, Angriffe ueber tools/call). Restluecken als k45.
+
+Committed as 884e6d0 (Changes bullet folded into the embedding entry). dzil test on a clone of 02fb21f: 24 files, 564 tests, PASS.
