@@ -232,4 +232,28 @@ L<MCP::Data> passes all warnings on from C<record_query> and C<record_search>; w
 C<type_define> checks the stored records, it ignores a warning whose C<id> is no valid
 record id. Throws C<unknown_type>.
 
+=head1 OPTIONAL METHODS
+
+The role does not require this method; L<MCP::Data> uses it when the backend C<can> it.
+
+=method with_write_lock
+
+  my $result = $backend->with_write_lock( sub { ... } );
+
+Runs the code under a lock that keeps every other writer of the same store out, and
+returns what the code returns. A backend that more than one process may write to at the
+same time implements it; L<MCP::Data::Backend::YAML> does, with C<flock>.
+
+L<MCP::Data> runs each of C<type_define>, C<type_delete>, C<record_create>,
+C<record_update>, C<record_delete> and C<record_search> (which brings the vector index up
+to date) entirely inside it: the checks, the ref checks, the choice of a new id, the
+writes and the index. The reading tools run without it, so a backend that has it must
+write in a way that a reader never sees a half-written record. Without the method
+L<MCP::Data> runs the code directly, and only one process should write to the store.
+
+The method must release the lock when the code returns or dies and throw the code's
+exception on unchanged. A call inside the code (from the same object) must not wait for
+the lock it already holds. When it cannot take the lock it throws instead of running the
+code unlocked; L<MCP::Data> reports that as C<internal>.
+
 =cut

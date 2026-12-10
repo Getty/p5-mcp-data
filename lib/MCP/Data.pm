@@ -259,6 +259,13 @@ L</Arguments>), C<object>, C<list>, or C<any>, which the tool checks itself.
 The name of the method that runs the tool. It gets a hash of the checked arguments and
 returns the result hash.
 
+=item C<write_lock>
+
+True for the tools that write, and for C<record_search>, which writes the vector index:
+L</call_tool> runs their method inside the backend's
+L<MCP::Data::Role::Backend/with_write_lock>, when the backend has it, so several
+processes can write to one store. Absent for the reading tools.
+
 =back
 
 The table is read once, when L</server> or L</call_tool> first needs it; a subclass
@@ -323,6 +330,7 @@ sub _type_tool_specs {
       ),
       annotations => $self->_annotations( idempotentHint => 1 ),
       method      => '_tool_type_define',
+      write_lock  => 1,
       parameters  => [
         { %$name_param, description => 'Type name, matching ^[a-z][a-z0-9_]{0,63}$.' },
         {
@@ -372,6 +380,7 @@ sub _type_tool_specs {
       ),
       annotations => $self->_annotations( destructiveHint => 1 ),
       method      => '_tool_type_delete',
+      write_lock  => 1,
       parameters  => [$name_param],
     },
   );
@@ -402,6 +411,7 @@ sub _record_tool_specs {
       ),
       annotations => $self->_annotations(),
       method      => '_tool_record_create',
+      write_lock  => 1,
       parameters  => [
         $type_param,
         {
@@ -428,6 +438,7 @@ sub _record_tool_specs {
       ),
       annotations => $self->_annotations( idempotentHint => 1 ),
       method      => '_tool_record_update',
+      write_lock  => 1,
       parameters  => [
         $type_param,
         $id_param,
@@ -447,6 +458,7 @@ sub _record_tool_specs {
       ),
       annotations => $self->_annotations( destructiveHint => 1 ),
       method      => '_tool_record_delete',
+      write_lock  => 1,
       parameters  => [ $type_param, $id_param ],
     },
     {
@@ -496,6 +508,7 @@ sub _search_tool_specs {
       ),
       annotations => $self->_annotations( readOnlyHint => 1, idempotentHint => 1, openWorldHint => 1 ),
       method      => '_tool_record_search',
+      write_lock  => 1,
       parameters  => [
         { name => 'type', kind => 'text', required => 1, description => 'Type name.' },
         { name => 'text', kind => 'text', required => 1, description => 'The text to search for.' },
@@ -560,11 +573,21 @@ sub call_tool {
       // $self->_throw( unknown_tool => 'no tool '.$self->_show($name) );
     my $checked = $self->_check_arguments( $spec, $args );
     my $method  = $spec->{method};
-    $result = $self->$method($checked);
+    $result = $spec->{write_lock}
+      ? $self->_with_write_lock( sub { $self->$method($checked) } )
+      : $self->$method($checked);
     1;
   };
   return { ok => 1, result => $result } if $ok;
   return { ok => 0, error => $self->_error_hash( $name, $@ ) };
+}
+
+# A writing tool runs whole under the backend's lock, when it has one: checks,
+# id choice, writes and index (docs/research/rest-api.md §5.3, k40).
+sub _with_write_lock {
+  my ( $self, $code ) = @_;
+  my $backend = $self->backend;
+  return $backend->can('with_write_lock') ? $backend->with_write_lock($code) : $code->();
 }
 
 =method call_tool

@@ -50,7 +50,10 @@ our $VERSION = '0.001';
   $search->remove_record( $type, $id );
 
 L<MCP::Data> does all of this itself; use this class directly only to build something
-else on the same index.
+else on the same index. The write lock is taken by L<MCP::Data>, not here: when another
+process may write to the same store, run each step that writes (C<index_record>,
+C<remove_record>, C<search>, which brings the index up to date) together with the record
+write it belongs to inside the backend's L<MCP::Data::Role::Backend/with_write_lock>.
 
 =description
 

@@ -44,3 +44,7 @@ Revision history for MCP-Data
   - The mcp-data command runs the server over stdio on a YAML data
     directory (--dir); --embedding-engine, --embedding-model and
     --embedding-url set up the embedder.
+  - Several processes, such as the MCP server and a second one, may write
+    the same data directory: every writing tool runs under the backend's
+    optional with_write_lock, which the YAML backend holds as a lock on the
+    file .lock in the data directory.

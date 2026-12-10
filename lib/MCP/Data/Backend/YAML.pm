@@ -4,6 +4,7 @@ package MCP::Data::Backend::YAML;
 use Moo;
 use Carp qw( croak );
 use Encode qw( decode );
+use Fcntl qw( LOCK_EX );
 use MCP::Data::Embedder;
 use MCP::Data::Error;
 use MCP::Data::Type;
@@ -76,6 +77,13 @@ sub _build__yaml {
   );
 }
 
+# True while this object holds the write lock: a nested with_write_lock runs
+# its code without locking again. rw: with_write_lock sets and clears it.
+has _write_locked => (
+  is      => 'rw',
+  default => 0,
+);
+
 sub BUILD {
   my ( $self ) = @_;
   $self->dir->mkpath;
@@ -97,6 +105,60 @@ C<unreadable_type> or a warning but thrown on. A subclass can return its own.
 Returns C<MCP::Data::Type>, the class that checks names and ids and that C<load_type>
 builds. C<save_type> and C<find_records> take only an object of this class and throw
 C<invalid_argument> for anything else. A subclass can return its own.
+
+=cut
+
+#### Write lock
+
+sub with_write_lock {
+  my ( $self, $code ) = @_;
+  croak __PACKAGE__.'->with_write_lock needs a code reference' unless ref $code eq 'CODE';
+  return $code->() if $self->_write_locked;
+  # Locked by hand, not with Path::Tiny's locked option: that one goes on
+  # without a lock where flock is not supported (docs/research/rest-api.md §5.2).
+  # A data directory removed since BUILD comes back, as save_type's mkpath did before.
+  $self->dir->mkpath;
+  my $fh = $self->_lock_file->opena_raw;
+  flock( $fh, LOCK_EX ) or croak __PACKAGE__.'->with_write_lock cannot lock the data directory: '.$!;
+  $self->_write_locked(1);
+  my $want = wantarray;
+  my @result;
+  my $ok = eval {
+    @result = $want ? $code->() : defined $want ? scalar $code->() : do { $code->(); () };
+    1;
+  };
+  my $err = $@;
+  $self->_write_locked(0);
+  close $fh;
+  # die, not croak: the code's exception goes on unchanged, a text one too.
+  die $err unless $ok;
+  return $want ? @result : $result[0];
+}
+
+sub _lock_file {
+  my ( $self ) = @_;
+  return $self->dir->child('.lock');
+}
+
+=method with_write_lock
+
+  my $id = $backend->with_write_lock( sub { $backend->create_record( 'contact', undef, $data ) } );
+
+Runs the code under an exclusive C<flock> on the file C<.lock> in L</dir>, created when
+missing, and returns what the code returns, in the caller's context. Every process that
+writes to the directory through this method waits for the others, so two processes do
+not pick the same record id or overwrite each other's changes. L<MCP::Data> runs every
+writing tool inside it (L<MCP::Data::Role::Backend/with_write_lock>).
+
+The lock is released when the code returns or dies; an exception of the code is thrown
+on. A call inside the code of another one on the same object runs its code at once,
+without locking again. Two backend objects on one directory in one process exclude each
+other like two processes, so the code of one must not call the other.
+
+Throws, without running the code, when the lock cannot be taken, for instance on a file
+system without C<flock>: no write runs unlocked. C<flock> is advisory: a person editing
+files by hand, or a program that does not take the lock, is not held back. Over NFS it
+depends on the server's lock support.
 
 =cut
 
@@ -502,6 +564,7 @@ sub _cosine {
 =head2 Directory layout
 
   data/
+    .lock              the lock file of with_write_lock, empty
     contact/
       _type.yaml       the type definition
       _index.yaml      the vector index, only with an embedding
@@ -512,7 +575,7 @@ sub _cosine {
       analytical.yaml
 
 A directory is a type when its name is a valid type name and it holds a C<_type.yaml>.
-In a type directory, a file is a record when it is named C<< <id>.yaml >> and C<< <id> >>
+Files next to the type directories, C<.lock> among them, are passed over. In a type directory, a file is a record when it is named C<< <id>.yaml >> and C<< <id> >>
 is a valid record id; C<count_records> counts these files, readable or not. A file named
 C<< <name>.yaml >> whose C<< <name> >> is no valid record id (C<Ada.yaml>, C<_notes.yaml>)
 is no record either, but C<find_records> names it in its warnings, see
@@ -576,9 +639,11 @@ L<MCP::Data::Type/check_record> once more before they write it, so every value i
 as the YAML type of its field. Data that does not fit throws C<invalid_data> there.
 
 Every file is written to a temporary file in the same directory first and then renamed
-(C<spew_utf8> of L<Path::Tiny>), so an aborted write leaves the old file whole. The backend takes no
-locks: one process should write to a directory at a time. A write that fails (a full
-disk, no permission) is no domain error; L<MCP::Data> reports it as C<internal>.
+(C<spew_utf8> of L<Path::Tiny>), so an aborted write leaves the old file whole, and a
+reader sees either the old or the new file. The methods themselves take no lock; several
+processes can write to one directory when each runs its writes inside
+L</with_write_lock>, as L<MCP::Data> does. A write that fails (a full disk, no
+permission) is no domain error; L<MCP::Data> reports it as C<internal>.
 
 =head2 Unreadable files
 
