@@ -1,0 +1,26 @@
+---
+claimed_at: 2026-12-10T02:23:08Z
+claimed_by: p5-mcp-data
+class: standard
+completed: 2026-12-10T02:23:08Z
+created: 2026-12-10T02:13:24Z
+id: 32
+priority: high
+started: 2026-12-10T02:23:08Z
+status: done
+tags:
+- interop
+- tools
+title: id als JSON-Zahl annehmen
+updated: 2026-12-10T02:23:08Z
+---
+
+Live-Test 3 (Claude Code, Sonnet): record_create mit id "1984" scheiterte mit 'invalid_argument: 1 problem / - id: must be text'. Das Schema hat absichtlich keinen type, also schickt der Client eine ziffernreine id als JSON-Zahl. Nachgestellt: call_tool record_get {id => 1984} -> 'id: must be text'; Textfelder (name => 1984) und ref-Felder (author => 1) nehmen eine Zahl dagegen an. Ziel: der id-Parameter (record_create/get/update/delete) nimmt eine ganze Zahl >= 0 an und behandelt sie als ihren Text, danach die uebliche Musterpruefung. Nicht-ganze Zahlen, negative, true/false, Objekte bleiben 'must be text'. Hinweis: '0001' als Zahl waere 1 - der Client schickt das als Text, kein Thema. Check: prove -lr t, dzil test.
+
+Worker: kind 'id' nimmt ganze Zahl >= 0 als Text; Test t/tools-record-id-number.t rot auf HEAD; prove 545, dzil 556 gruen. Review.
+
+Review: Code bestanden (dzil 556, 3 Mutanten gefangen). POD (Z. 925 'C<5> is no text', id-Zeilen 1032/1045/1057/1071) jetzt falsch: doc-writer vor dem Commit, dann kurzer Review der POD.
+
+POD angepasst (doc-writer), Diff vom Hauptagenten gelesen: nur POD, passt zu _is_whole. dzil 556 gruen. Commit.
+
+2026-12-10 02:23 Committed 274cc60; dzil test on a clean clone of HEAD: 556 tests, PASS.
