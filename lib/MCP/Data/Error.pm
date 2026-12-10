@@ -85,6 +85,13 @@ L<MCP::Data::Embedder/from_options> for an engine that is misnamed, missing or c
 set up; from a backend for a method argument of the wrong form, such as a vector of the
 wrong length.
 
+=item C<invalid_config>
+
+The configuration file of C<mcp-data> or the arguments of
+L<MCP::Data::Config/new> are wrong; C<details> name each problem by its path in the
+file, such as C<api.keys[1].key_env>. From L<MCP::Data::Config>. Never holds a key or a
+password.
+
 =item C<unknown_type>, C<unknown_record>
 
 The named type or record does not exist. From L<MCP::Data> and a backend.
