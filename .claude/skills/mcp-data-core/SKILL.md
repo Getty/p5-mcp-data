@@ -25,9 +25,9 @@ description: Use when working in MCP::Data (this repository), before changing co
 - **Requests are untrusted.** Names and ids are checked against their pattern before any
   backend call; a record id may arrive as a whole JSON number and is used as its text.
 - **No file path reaches the client** — not in errors, not in warnings. Engine errors
-  pass through `MCP::Data::Embedder->error_text`, which removes file locations (a path
-  inside the message text itself is still a known gap, k35); anything unexpected becomes
-  the fixed `internal error` text and goes to stderr.
+  and YAML parser reasons pass through `MCP::Data::Embedder->error_text` (locations
+  removed, any path-like word replaced by `[path]`); anything unexpected becomes the fixed
+  `internal error` text and goes to stderr.
 - Partial failures (an unreadable type or record, an index that failed to sync) are
   `warnings` entries `{id, reason}` in the result, never a failed tool.
 

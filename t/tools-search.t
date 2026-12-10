@@ -12,6 +12,7 @@ use Scalar::Util qw( blessed );
 use MCP::Data;
 use MCP::Data::Backend::YAML;
 use MCP::Data::Test::FakeEmbedder;
+use MCP::Data::TestHelper qw( rpc rpc_request );
 
 # record_search and index upkeep through MCP::Data (plan Task 11, k13).
 
@@ -316,6 +317,40 @@ subtest 'embedder with a backend without the Vectors role' => sub {
 
   my $plain = eval { MCP::Data->new(backend => $backend) };
   ok( $plain, 'without an embedder the same backend is accepted' ) or diag( 'error: '.$@ );
+};
+
+#### A path in the embedder's error text never reaches the client (k35)
+
+{
+  package MCP::Data::Test::PathEmbedder;
+  use Moo;
+
+  sub model { 'path-1' }
+  sub embed { die "cannot open /home/QZ/secret.key: No such file\n" }
+}
+
+# The tool result text the client reads, through MCP::Server->handle.
+sub tool_text {
+  my ( $app, $tool, $args ) = @_;
+  my $response = rpc( $app, rpc_request( 'tools/call', { name => $tool, arguments => $args } ) );
+  my $result   = $response->{result} // {};
+  return ( $result->{isError}, join "\n", map { $_->{text} // '' } @{ $result->{content} // [] } );
+}
+
+subtest 'embedder error with a path: client text has [path], no path' => sub {
+  my ( $app ) = setup(embedder => MCP::Data::Test::PathEmbedder->new);
+  call_ok($app, type_define => $NOTIZ, 'type_define notiz');
+
+  my ( $create_error, $create_text ) = tool_text($app, record_create => { type => 'notiz', data => { title => 'Apfel' } });
+  ok( !$create_error, 'record_create succeeds' ) or diag $create_text;
+  like( $create_text, qr/cannot open \[path\]: No such file/, 'record_create warning: [path]' ) or diag $create_text;
+  unlike( $create_text, qr{/|QZ|secret}, 'record_create warning: no path' ) or diag $create_text;
+
+  my ( $search_error, $search_text ) = tool_text($app, record_search => { type => 'notiz', text => 'obst' });
+  ok( $search_error, 'record_search is an error' ) or diag $search_text;
+  like( $search_text, qr/\Aembedding_failed: .*cannot open \[path\]: No such file/, 'record_search error: [path]' )
+    or diag $search_text;
+  unlike( $search_text, qr{/|QZ|secret}, 'record_search error: no path' ) or diag $search_text;
 };
 
 subtest 'record_create without embedder: no warnings key' => sub {

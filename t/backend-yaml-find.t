@@ -73,4 +73,19 @@ subtest 'a file changed by hand counts on the next call' => sub {
   is_deeply( [ sort map { $_->{id} } @{ $res->{warnings} } ], [ qw( Foo falsch ) ], 'and leaves the warnings' );
 };
 
+# k35: YAML::PP quotes the broken line of the file; a path-like word in it
+# becomes "[path]" in the warning, as in every foreign error text.
+subtest 'a path in the broken YAML line is no path in the warning' => sub {
+  my $pdir = tempdir()->child('data');
+  my $pb   = MCP::Data::Backend::YAML->new( dir => $pdir->stringify );
+  $pb->save_type($type);
+  $pdir->child( 'kontakt', 'kaputt.yaml' )->spew_utf8("name: x\n  bad: /QZ/secret.key\n");
+  my $res    = $pb->find_records( $type, undef );
+  my ($warn) = grep { $_->{id} eq 'kaputt' } @{ $res->{warnings} || [] };
+  my $reason = $warn ? $warn->{reason} : '';
+  like( $reason, qr/\Arecord "kaputt" is not valid YAML: /, 'the broken file has its YAML reason' ) or diag $reason;
+  like( $reason, qr/\[path\]/, 'the path in the quoted line is [path]' ) or diag $reason;
+  unlike( $reason, qr{/|QZ|secret}, 'no part of the path' ) or diag $reason;
+};
+
 done_testing;

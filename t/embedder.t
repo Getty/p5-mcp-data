@@ -472,4 +472,77 @@ subtest 'cut at 2000 characters through a location not starting with "/": no pat
   }
 };
 
+#### error text: paths inside the message text (k35) #########################
+# After the locations are gone, every path-like word left becomes "[path]":
+# a word starting with "/", "~/", "./", "../", "X:\", "X:/" or "\\", or with a
+# "/" or "\" between word characters. http:// and https:// URLs stay whole;
+# punctuation around the path stays.
+
+subtest 'path-like words in the message become [path]: exact message' => sub {
+  my %case = (
+    'absolute path before ":"'   => [
+      "cannot open /home/me/secret.key: No such file\n", 'cannot open [path]: No such file',
+    ],
+    'quoted absolute path'       => [
+      qq{cannot open "/x/y": No such file\n}, 'cannot open "[path]": No such file',
+    ],
+    '../ and drive with "\\"'    => [
+      "bad ../etc/passwd and C:\\Users\\me\\k.txt\n", 'bad [path] and [path]',
+    ],
+    'relative, "/" between words' => [
+      "failed in lib/Foo/Bar.pm somewhere\n", 'failed in [path] somewhere',
+    ],
+    '~/ and ./'                  => [ "no ~/QZ/k.txt or ./QZ/run here\n", 'no [path] or [path] here' ],
+    'drive with "/"'             => [ "read D:/QZ/data failed\n",           'read [path] failed' ],
+    'UNC "\\\\server"'           => [ "share \\\\QZ\\data gone\n",          'share [path] gone' ],
+    '"\\" between words'         => [ "bad QZ\\conf.ini found\n",           'bad [path] found' ],
+    'parens and final period'    => [ "cannot read (/QZ/a) or /QZ/b.\n",    'cannot read ([path]) or [path].' ],
+    'https URL kept whole'       => [
+      "Can't connect to https://api.example.com/v1/embeddings\n",
+      "Can't connect to https://api.example.com/v1/embeddings",
+    ],
+    'http URL kept, path after it replaced' => [
+      "GET http://localhost:11434/api/embed failed, see /var/QZ/log\n",
+      'GET http://localhost:11434/api/embed failed, see [path]',
+    ],
+    'location removal still first' => [ "boom at /x/F.pm line 3.\n", 'boom' ],
+    'path in the text, location after it' => [
+      "cannot open /QZ/k: denied at /QZ/F.pm line 3.\n", 'cannot open [path]: denied',
+    ],
+  );
+  for my $label ( sort keys %case ) {
+    my ( $raw, $want ) = @{ $case{$label} };
+    my $err = error_of { embedder_returning( sub { die $raw } )->embed('x') };
+    is code_of($err), 'embedding_failed', $label.': embedding_failed';
+    is blessed $err ? $err->message : '', 'embedding failed: '.$want, $label.': exact message';
+  }
+};
+
+subtest 'error_text called directly: path replaced, URL kept' => sub {
+  is( MCP::Data::Embedder->error_text("cannot open /home/me/secret.key: No such file\n"),
+    'cannot open [path]: No such file', 'path replaced' );
+  is( MCP::Data::Embedder->error_text('see https://example.com/a/b'),
+    'see https://example.com/a/b', 'URL kept' );
+};
+
+subtest 'line of 2000 characters full of paths: no path left, no hang' => sub {
+  my %case = (
+    'absolute paths, spaced' => '/QZ/a/b ' x 400,
+    'one long relative word' => 'QZ/a' x 1000,
+    'backslash paths'        => 'C:\\QZ\\b ' x 400,
+    '"/" runs and words'     => 'a/' x 3000,
+    'quoted paths'           => '"/QZ/x", ' x 400,
+  );
+  for my $label ( sort keys %case ) {
+    my $raw = $case{$label}."\n";
+    ok length $raw > 2000, $label.': fixture over 2000 characters';
+    my $err = error_guarded($raw);
+    is code_of($err), 'embedding_failed', $label.': embedding_failed, no hang';
+    my $message = blessed $err ? $err->message : '';
+    like $message, qr/\[path\]/, $label.': paths replaced';
+    unlike $message, qr{[/\\]}, $label.': no "/" or "\"' or diag substr( $message, 0, 120 );
+    unlike $message, qr/QZ/, $label.': no part of a path';
+  }
+};
+
 done_testing;

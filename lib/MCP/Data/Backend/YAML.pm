@@ -4,6 +4,7 @@ package MCP::Data::Backend::YAML;
 use Moo;
 use Carp qw( croak );
 use Encode qw( decode );
+use MCP::Data::Embedder;
 use MCP::Data::Error;
 use MCP::Data::Type;
 use Path::Tiny qw( path );
@@ -177,14 +178,19 @@ sub _read_yaml {
   return ( $docs[0] );
 }
 
+# The parser's message in one line, cleaned as MCP::Data::Embedder->error_text
+# cleans any foreign text: its "YAML" line quotes the file, which may hold a path (k35).
 sub _yaml_reason {
   my ( $self, $err ) = @_;
   my $reason = join ' ', grep { !/\AWhere\s*:/ } split /\n/, ''.$err;
   $reason =~ s/\s+at \S+ line \d+\.?//g;
   $reason =~ s/\s+/ /g;
   $reason =~ s/\A\s+|\s+\z//g;
-  return $reason;
+  return $self->_error_text_class->error_text($reason);
 }
+
+# The class whose error_text cleans a parser message.
+sub _error_text_class { 'MCP::Data::Embedder' }
 
 # Path::Tiny spew writes a temporary file in the same directory and renames it.
 sub _write_yaml {

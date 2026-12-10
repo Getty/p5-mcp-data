@@ -194,7 +194,25 @@ sub error_text {
   # a location the cut broke off) takes everything after it.
   $text =~ s{ $at .* }{}x;
   $text =~ s/\A //;
+  # A path inside the message itself: every path-like word becomes "[path]" (k35).
+  $text =~ s{(\S+)}{ $self->_path_word($1) }ge;
   return length $text ? $text : 'unknown error';
+}
+
+# One word of error text: "[path]" in place of its core when that is path-like,
+# the punctuation around the core kept. An http(s) URL stays whole. No regex
+# here can backtrack over the word more than once.
+sub _path_word {
+  my ( $self, $word ) = @_;
+  my ( $start, $end ) = ( 0, length $word );
+  $start++ while $start < $end && substr( $word, $start, 1 ) =~ /[^\w\/\\~.]/;
+  $end-- while $end > $start && substr( $word, $end - 1, 1 ) =~ /[^\w\/\\]/;
+  my $core = substr $word, $start, $end - $start;
+  return $word if $core =~ m{\Ahttps?://}i;
+  # Also a "/" or "\" on just one side of a word: "lib/" or "data\" is what is
+  # left of a path the cut at 2000 characters broke off.
+  return $word unless $core =~ m{ \A (?: [/\\] | ~/ | \.\.?[/\\] | [A-Za-z]:[/\\] ) | \w[/\\] | [/\\]\w }x;
+  return substr( $word, 0, $start ).'[path]'.substr( $word, $end );
 }
 
 =method error_text
@@ -222,9 +240,16 @@ left. When in doubt it removes too much rather than too little. Text after a loc
 such as Perl's C<< , <$fh> line 3. >>, stays. Returns C<unknown error> when nothing is
 left.
 
-It removes locations, not every path: a path that is part of the message itself, as in
-C<cannot open /x/key: No such file>, stays, so an engine that writes paths into its own
-messages reaches the client with them.
+A path that is part of the message itself is replaced by C<[path]> after the locations
+are gone: every word that starts with C</> or C<\> (so also C<\\server>), C<~/>, C<./>,
+C<../>, or a drive C<X:\> or C<X:/>, and every word with a C</> or C<\> next to a word
+character (C<lib/Foo.pm>, C<data\x>, also C<lib/> as the cut at 2000 characters can
+leave it). Quotes, brackets and punctuation around the path stay:
+C<cannot open "/x/key": No such file> comes back as
+C<cannot open "[path]": No such file>. A word that is an C<http://> or C<https://> URL
+stays whole. Words are split at white space, so of a path with spaces in it each part
+that looks like a path is replaced, and a part between two spaces stays: of
+C</x/my secret notes/k> C<[path] secret [path]> is left.
 
 =cut
 

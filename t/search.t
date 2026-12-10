@@ -889,4 +889,61 @@ subtest 'cut at 2000 characters through a location not starting with "/": no pat
   }
 };
 
+#### error text: paths inside the message text (k35) #########################
+# Every path-like word left after the locations are gone becomes "[path]";
+# http(s) URLs stay whole, punctuation around the path stays.
+
+subtest 'paths in the message text: search and sync, exact text' => sub {
+  my %case = (
+    'absolute path before ":"'   => [
+      "cannot open /home/me/secret.key: No such file\n", 'cannot open [path]: No such file',
+    ],
+    'quoted absolute path'       => [
+      qq{cannot open "/x/y": No such file\n}, 'cannot open "[path]": No such file',
+    ],
+    '../ and drive with "\\"'    => [
+      "bad ../etc/passwd and C:\\Users\\me\\k.txt\n", 'bad [path] and [path]',
+    ],
+    'relative, "/" between words' => [
+      "failed in lib/Foo/Bar.pm somewhere\n", 'failed in [path] somewhere',
+    ],
+    'https URL kept whole'       => [
+      "Can't connect to https://api.example.com/v1/embeddings\n",
+      "Can't connect to https://api.example.com/v1/embeddings",
+    ],
+    'location removal still first' => [ "boom at /x/F.pm line 3.\n", 'boom' ],
+  );
+  for my $label ( sort keys %case ) {
+    my ( $raw, $want ) = @{ $case{$label} };
+    my ( $data_dir, $backend ) = setup();
+    my ( $code, $message, $reasons ) = messages_of( search_failing_with( $backend, sub { die $raw } ) );
+    is $code, 'embedding_failed', $label.': search -> embedding_failed';
+    is $message, 'embedding the search text failed: '.$want, $label.': search, exact message';
+    is_deeply $reasons, [ ( 'embedding failed: '.$want ) x 3 ], $label.': sync, exact warnings'
+      or diag explain $reasons;
+  }
+};
+
+subtest 'paths in the message text through MCP::Data::Embedder: search and sync' => sub {
+  my ( $data_dir, $backend ) = setup();
+  my ( $code, $message, $reasons ) = messages_of( MCP::Data::Search->new(
+    backend  => $backend,
+    embedder => MCP::Data::Embedder->new(
+      engine => Local::Engine::Says->new( text => "cannot open /home/QZ/secret.key: No such file\n" ),
+    ),
+  ) );
+  is $code, 'embedding_failed', 'search -> embedding_failed';
+  is $message, 'embedding the search text failed: cannot open [path]: No such file',
+    'search: exact message';
+  is_deeply $reasons, [ ('embedding failed: cannot open [path]: No such file') x 3 ],
+    'sync: exact warnings' or diag explain $reasons;
+};
+
+subtest 'line of 2000 characters full of paths: search and sync, no path' => sub {
+  path_free_messages_ok( ( '/QZ/a/b ' x 400 )."\n",   'absolute paths, spaced' );
+  path_free_messages_ok( ( 'QZ/a' x 1000 )."\n",      'one long relative word' );
+  path_free_messages_ok( ( 'C:\\QZ\\b ' x 400 )."\n", 'backslash paths' );
+  path_free_messages_ok( ( 'a/' x 3000 )."\n",        '"/" runs and words' );
+};
+
 done_testing;
