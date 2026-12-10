@@ -80,7 +80,12 @@ has backend => (
 =attr backend
 
 Required. The object that holds the data, for example L<MCP::Data::Backend::YAML>. It
-must do L<MCP::Data::Role::Backend>; C<new> does not check that role. Its domain errors
+must do L<MCP::Data::Role::Backend>; for anything else C<new> throws an
+L<MCP::Data::Error> C<invalid_argument>:
+
+  backend: must do MCP::Data::Role::Backend
+
+with one detail C<< { field => 'backend', reason => ... } >>. Its domain errors
 are L<MCP::Data::Error> objects, which reach the AI as they are; any other exception it
 throws becomes C<internal> (L</ERRORS>).
 
@@ -106,7 +111,8 @@ embedder's own methods; a broken embedder shows up on the first embedding.
 =cut
 
 has server => (
-  is => 'lazy',
+  is       => 'lazy',
+  init_arg => undef,
 );
 
 =attr server
@@ -114,19 +120,22 @@ has server => (
 The L<MCP::Server> (see L</server_class>) with every tool of L</tool_specs> registered,
 built on first use, named C<mcp-data> and carrying the version of this module. Run it
 with C<to_stdio> as in the L</SYNOPSIS>. Each C<tools/call> runs L</call_tool> and turns
-its outcome into a tool result (L</Results>, L</ERRORS>).
+its outcome into a tool result (L</Results>, L</ERRORS>). It is no argument of C<new>:
+a C<server> passed there is ignored.
 
 =cut
 
 # The tool table: a list of specs, see tool_specs.
 has _tools => (
-  is => 'lazy',
+  is       => 'lazy',
+  init_arg => undef,
 );
 
 # The MCP::Data::Search object, or undef: search is active only with an
 # embedder and a backend that stores vectors.
 has _search => (
-  is => 'lazy',
+  is       => 'lazy',
+  init_arg => undef,
 );
 
 sub error_class  { 'MCP::Data::Error' }
@@ -135,9 +144,12 @@ sub error_class  { 'MCP::Data::Error' }
 
 =method error_class
 
-Returns C<MCP::Data::Error>, the class this module throws. An exception of this class
-(or a subclass) from any part of a tool call is a domain error and goes to the AI as
-one; anything else is C<internal>.
+Returns C<MCP::Data::Error>, the class this module throws. An L<MCP::Data::Error> (or
+an object of a subclass) from any part of a tool call is a domain error and goes to the
+AI as one; anything else is C<internal>. That holds whatever this method returns, so
+the errors of the backend, L<MCP::Data::Type> and L<MCP::Data::Filter> stay domain
+errors; a subclass that overrides it returns a subclass of L<MCP::Data::Error>, or its
+own errors become C<internal>.
 
 =cut
 
@@ -198,6 +210,10 @@ use constant {
 
 sub BUILD {
   my ( $self ) = @_;
+  my $backend = $self->backend;
+  $self->_throw( invalid_argument => 'backend: must do MCP::Data::Role::Backend',
+    [ { field => 'backend', reason => 'must do MCP::Data::Role::Backend' } ] )
+    unless blessed $backend && $backend->DOES('MCP::Data::Role::Backend');
   return unless defined $self->embedder;
   my $reason = 'needs a backend that does '.$self->vectors_role;
   $self->_throw( invalid_argument => 'embedder: '.$reason, [ { field => 'embedder', reason => $reason } ] )
@@ -605,7 +621,7 @@ are no hash give C<invalid_argument>. The text of an C<internal> error goes to s
 
 sub _error_hash {
   my ( $self, $name, $err ) = @_;
-  if ( blessed $err && $err->isa( $self->error_class ) ) {
+  if ( blessed $err && $err->isa('MCP::Data::Error') ) {
     return {
       code    => $err->code,
       message => $err->message,
@@ -754,7 +770,7 @@ sub _load_or_warn {
   my $type = eval { $self->backend->load_type($name) };
   my $err  = $@;
   return $type unless $err;
-  croak $err unless blessed $err && $err->isa( $self->error_class ) && $err->code eq 'unreadable_type';
+  croak $err unless blessed $err && $err->isa('MCP::Data::Error') && $err->code eq 'unreadable_type';
   push @$warnings, { id => $name, reason => $err->message };
   return;
 }
@@ -849,7 +865,7 @@ sub _record_exists {
   my $exists = eval { defined $self->backend->get_record( $type_name, $id ) };
   return $exists if defined $exists;
   my $err = $@;
-  return 1 if blessed $err && $err->isa( $self->error_class ) && $err->code eq 'unreadable_record';
+  return 1 if blessed $err && $err->isa('MCP::Data::Error') && $err->code eq 'unreadable_record';
   croak $err;
 }
 
@@ -872,7 +888,7 @@ sub _tool_record_get {
     // $self->_throw( unknown_record => 'no record "'.$id.'" of type "'.$type->name.'"' );
   my $data = eval { $type->check_record($raw) };
   if ( my $err = $@ ) {
-    croak $err unless blessed $err && $err->isa( $self->error_class );
+    croak $err unless blessed $err && $err->isa('MCP::Data::Error');
     $self->_throw( unreadable_record =>
       'record "'.$id.'" does not fit type "'.$type->name.'"', $err->details );
   }
@@ -913,7 +929,7 @@ sub _unindex {
   my $err = $@;
   return {
     id     => $id,
-    reason => 'index not updated: '.( blessed $err && $err->isa( $self->error_class )
+    reason => 'index not updated: '.( blessed $err && $err->isa('MCP::Data::Error')
       ? $err->message
       : 'the vector index could not be written' ),
   };
@@ -945,7 +961,7 @@ sub _tool_record_search {
   if ( defined $args->{filter} ) {
     $filter = eval { $self->filter_class->build( $type, { filter => $args->{filter} } ) };
     if ( my $err = $@ ) {
-      croak $err unless blessed $err && $err->isa( $self->error_class ) && $err->code eq 'invalid_filter';
+      croak $err unless blessed $err && $err->isa('MCP::Data::Error') && $err->code eq 'invalid_filter';
       push @details, @{ $err->details // [] };
     }
   }
@@ -1282,7 +1298,8 @@ The codes, with the tools that return them:
 
 Every tool: an argument is unknown, missing or of the wrong form (L</Arguments>). From
 L</call_tool> also when the arguments are no hash; through the protocol L<MCP::Server>
-refuses those itself. C<new> throws it for an L</embedder> on a backend without vectors.
+refuses those itself. C<new> throws it for a L</backend> that does not do
+L<MCP::Data::Role::Backend> and for an L</embedder> on a backend without vectors.
 
 =item C<invalid_name>
 

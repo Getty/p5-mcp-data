@@ -30,6 +30,10 @@ Revision history for MCP-Data
     other records in place and says so. A type whose stored
     definition cannot be read gives unreadable_type; type_list and
     type_delete skip it and name it in their warnings.
+  - MCP::Data->new refuses a backend that does not do
+    MCP::Data::Role::Backend with invalid_argument; server is built, never
+    taken from new. A subclass that overrides error_class still gets the
+    error codes of the backend, types and filters, not internal.
   - Optional embedding through a Langertha engine (MCP::Data::Embedder) and
     similarity search over the records of a type (MCP::Data::Search), kept
     current in the YAML backend's vector index. With an embedder set the
