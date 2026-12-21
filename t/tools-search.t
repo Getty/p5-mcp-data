@@ -71,6 +71,32 @@ my $PLAIN = {
   }
 }
 
+#### A backend whose index cannot be written once `broken` is set
+
+{
+  package MCP::Data::Test::Backend::UnwritableIndex;
+  use Moo;
+  use Carp qw( croak );
+  use MCP::Data::Error;
+  extends 'MCP::Data::Backend::YAML';
+
+  has broken => ( is => 'rw', default => 0 );
+  # 'plain': an error carrying a path; 'domain': an MCP::Data::Error.
+  has fail_with => ( is => 'ro', default => 'plain' );
+
+  for my $method (qw( reset_vectors put_vector )) {
+    around $method => sub {
+      my ( $orig, $self, @args ) = @_;
+      if ( $self->broken ) {
+        MCP::Data::Error->throw( code => 'index_locked', message => 'vector index of '.$args[0].' is locked' )
+          if $self->fail_with eq 'domain';
+        croak 'cannot write '.$self->dir->child( $args[0], '_index.yaml' ).': Permission denied';
+      }
+      return $self->$orig(@args);
+    };
+  }
+}
+
 sub fake { MCP::Data::Test::FakeEmbedder->new(vectors => \%VECTORS, model => 'fake-1', @_) }
 
 sub setup {
@@ -240,6 +266,34 @@ subtest 'record_delete: index removal fails with a domain error' => sub {
   is( $warnings->[0]{id}, '0001', 'warning names the id' );
   like( $warnings->[0]{reason} // '', qr/vector index of notiz is locked/, 'reason carries the error message' );
 };
+
+# The index of a type that cannot be brought up to date is a partial failure
+# like the one of record_create: the tool answers, from the index there is,
+# and says so in warnings.
+for my $fail_with (qw( plain domain )) {
+  subtest 'record_search: the index cannot be written ('.$fail_with.' error) is a warning' => sub {
+    my $dir     = tempdir;
+    my $backend = MCP::Data::Test::Backend::UnwritableIndex->new( dir => "$dir", fail_with => $fail_with );
+    my $app     = MCP::Data->new( backend => $backend, embedder => fake() );
+    call_ok($app, type_define => $NOTIZ, 'type_define notiz');
+    call_ok($app, record_create => { type => 'notiz', data => { title => $_ } }, 'record_create '.$_)
+      for qw( Apfel Birne );
+    # A record changed by hand: its index entry is stale and the next search would write it.
+    $dir->child( 'notiz', '0002.yaml' )->spew_utf8("title: Apfelkuchen\n");
+    $backend->broken(1);
+
+    my $found = call_ok($app, record_search => { type => 'notiz', text => 'obst' }, 'record_search answers');
+    is_deeply( [ sort map { $_->{id} } @{ $found->{records} // [] } ], [qw( 0001 0002 )],
+      'the records of the index there is' ) or diag explain $found;
+    my $warnings = $found->{warnings} // [];
+    is( scalar @$warnings, 1, 'one warning' ) or diag explain $found;
+    is( $warnings->[0]{id}, 'notiz', 'it names the type' );
+    my $want = $fail_with eq 'domain'
+      ? 'index not updated: vector index of notiz is locked'
+      : 'index not updated: the vector index could not be written';
+    is( $warnings->[0]{reason}, $want, 'the reason, without a path' ) or diag explain $found;
+  };
+}
 
 subtest 'record_search: filter narrows the result' => sub {
   my ( $app, undef, $dir ) = setup(embedder => fake());

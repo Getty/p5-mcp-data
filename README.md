@@ -272,6 +272,9 @@ text and `limit` and `offset` as numbers in the query string. The ids `query` an
 are valid record ids: `GET`, `PATCH`, `PUT` and `DELETE` on `/data/{type}/query` reach the
 record, only `POST` runs a query.
 
+The examples assume that a type `author` with a field `name` exists; without it the
+answer is `404 unknown_type`.
+
 ```sh
 curl -X POST localhost:3000/data/author -H 'Authorization: Bearer KEY' \
   -H 'Content-Type: application/json' -d '{"data":{"name":"Lem"},"id":"lem"}'
@@ -577,9 +580,11 @@ on the file `.lock` in the data directory, which the first of them creates. The 
 tools take no lock. This has two consequences:
 
 - On a data directory the server may only read, `record_search` fails with `internal`
-  like the writing tools, because `.lock` cannot be opened for writing (unless a writable
-  `.lock` is already there); `type_list`, `type_get`, `record_get` and `record_query`
-  still work.
+  like the writing tools, because `.lock` cannot be opened for writing, unless a writable
+  `.lock` is already there. Then `record_search` works only while the vector index needs no
+  write; when it does, the search runs on the index there is and `warnings` names the type
+  with `index not updated`. `type_list`, `type_get`, `record_get` and `record_query` still
+  work.
 - A data directory removed while a server runs comes back, empty but for `.lock`, at the
   next writing tool or `record_search`. Until then `type_list` fails with `internal`.
 

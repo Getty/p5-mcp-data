@@ -100,4 +100,16 @@ subtest 'record_delete says refs from other records stay' => sub {
   like( $text, qr/\b(?:stay|kept|keep)\b/i, 'says they stay' );
 };
 
+subtest 'no tool text names a file format of one backend' => sub {
+  for my $case ( [ 'without search', $plain ], [ 'with search', $with_search ] ) {
+    my ( $label, $app ) = @$case;
+    my $tools = tools_by_name($app);
+    for my $tool ( sort keys %$tools ) {
+      my @texts = ( $tools->{$tool}{description} // '',
+        map { $_->{description} // '' } values %{ $tools->{$tool}{inputSchema}{properties} // {} } );
+      unlike( join( ' ', @texts ), qr/\.ya?ml\b|\bYAML\b/i, $label.': '.$tool.' says nothing of .yaml files' );
+    }
+  }
+};
+
 done_testing;

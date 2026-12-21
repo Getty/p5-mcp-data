@@ -106,6 +106,25 @@ for my $case ( [ 'a list', [ kontakt() ] ], [ 'a string', 'kontakt' ], [ 'undef'
   ) or diag explain \@details;
 }
 
+#### embed: every detail once
+
+for my $case (
+  [ 'unknown name twice', [ 'x', 'x' ], 1 ],
+  [ 'unknown name three times', [ 'x', 'x', 'x' ], 1 ],
+  [ 'two different unknown names', [ 'x', 'y', 'x' ], 2 ],
+  [ 'repeated known name', [ 'name', 'name', 'name' ], 1 ],
+) {
+  my ( $label, $embed, $want ) = @$case;
+  my $def = kontakt();
+  $def->{embed} = $embed;
+  my $err = error_of( sub { MCP::Data::Type->from_definition($def) } );
+  my @details = blessed($err) && ref $err->details eq 'ARRAY' ? @{ $err->details } : ();
+  is( scalar @details, $want, 'embed '.$label.': '.$want.' detail(s)' ) or diag explain \@details;
+  my %reasons;
+  $reasons{ $_->{reason} }++ for @details;
+  is_deeply( [ grep { $reasons{$_} > 1 } keys %reasons ], [], 'embed '.$label.': no reason repeated' );
+}
+
 #### valid_id
 
 for my $good ( '0001', 'analytical', 'a_b-c', 'a' x 64 ) {

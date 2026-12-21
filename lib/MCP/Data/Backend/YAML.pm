@@ -97,8 +97,9 @@ sub type_class  { 'MCP::Data::Type' }
 =method error_class
 
 Returns C<MCP::Data::Error>, the class of the errors this backend throws. Where it reads
-a type definition or checks a record, an exception of another class is not turned into
-C<unreadable_type> or a warning but thrown on. A subclass can return its own.
+a type definition or checks a record, an exception that is no L<MCP::Data::Error> is not
+turned into C<unreadable_type> or a warning but thrown on; every L<MCP::Data::Error> is, also
+when this class is a subclass's own. A subclass can return its own.
 
 =method type_class
 
@@ -162,7 +163,9 @@ system without C<flock>: no write runs unlocked. It throws too when C<.lock> can
 opened for writing: on a data directory the process may only read, unless a writable
 C<.lock> is already there, and when C<.lock> itself is read-only. Since L<MCP::Data> runs
 C<record_search> inside this method as well, that tool then fails with C<internal> like
-the writing tools, while C<type_list>, C<type_get>, C<record_get> and C<record_query>
+the writing tools, unless a writable C<.lock> is already there: then it works only while
+the vector index needs no write, and otherwise answers from the index there is with a
+warning C<index not updated>. C<type_list>, C<type_get>, C<record_get> and C<record_query>
 still work.
 
 C<flock> is advisory: a person editing files by hand, or a program that does not take the
@@ -305,7 +308,7 @@ sub load_type {
   # invalid_type or invalid_name reaches the client from here.
   my $type = eval { $self->type_class->from_definition($def) };
   if ( my $err = $@ ) {
-    croak $err unless blessed $err && $err->isa( $self->error_class );
+    croak $err unless blessed $err && $err->isa('MCP::Data::Error');
     $self->_throw( unreadable_type => 'definition of type "'.$name.'" is not a valid type definition: '.$err->message );
   }
   $self->_throw( unreadable_type => 'definition of type "'.$name.'" names the type '.$self->_show( $type->name ) )
@@ -403,7 +406,7 @@ sub find_records {
   for my $id (@$ids) {
     my $data = eval { $type->check_record( $self->_read_record( $dir->child( $id.'.yaml' ), $id ) ) };
     if ( my $err = $@ ) {
-      croak $err unless blessed $err && $err->isa( $self->error_class );
+      croak $err unless blessed $err && $err->isa('MCP::Data::Error');
       push @warnings, { id => $id, reason => $err->message };
       next;
     }

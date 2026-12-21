@@ -6,7 +6,7 @@ use Digest::SHA qw( sha256_hex );
 use Encode qw( encode );
 use MCP::Data::Embedder;
 use MCP::Data::Error;
-use Scalar::Util qw( blessed looks_like_number );
+use Scalar::Util qw( blessed );
 use namespace::clean;
 
 our $VERSION = '0.001';
@@ -181,18 +181,8 @@ sub _embed {
   my ( $self, $text ) = @_;
   my $vector = eval { $self->embedder->embed($text) };
   return ( undef, $self->_reason($@) ) if $@;
-  return ( undef, 'the embedder returned no list of numbers' ) unless $self->_is_vector($vector);
+  return ( undef, 'the embedder returned no list of numbers' ) unless MCP::Data::Embedder->is_vector($vector);
   return ( [ map { 0 + $_ } @$vector ] );
-}
-
-sub _is_vector {
-  my ( $self, $vector ) = @_;
-  return 0 unless ref $vector eq 'ARRAY' && @$vector;
-  for my $n (@$vector) {
-    return 0 unless defined $n && !ref $n && looks_like_number($n);
-    return 0 unless $n == $n && $n * 0 == 0;    # no NaN, no Inf
-  }
-  return 1;
 }
 
 # Message of a domain error, else MCP::Data::Embedder->error_text: the
@@ -202,7 +192,7 @@ sub _is_vector {
 sub _reason {
   my ( $self, $err ) = @_;
   return $err->code eq 'embedding_failed' ? $err->message =~ s/\Aembedding failed: //r : $err->message
-    if blessed $err && $err->isa( $self->error_class );
+    if blessed $err && $err->isa('MCP::Data::Error');
   return $self->_error_text_class->error_text($err);
 }
 
@@ -258,7 +248,7 @@ sub _index_record {
 # message may carry one) is reported without its text.
 sub _index_reason {
   my ( $self, $err ) = @_;
-  return blessed $err && $err->isa( $self->error_class )
+  return blessed $err && $err->isa('MCP::Data::Error')
     ? $err->message
     : 'the vector index could not be written';
 }
@@ -369,7 +359,11 @@ sub search {
   ) unless $vector;
 
   my $found    = $self->backend->find_records( $type, undef );
-  my $warnings = $self->_sync( $type, $found, scalar @$vector );
+  # An index that cannot be brought up to date is a warning, as with index_record:
+  # the search goes on with the index there is.
+  my $warnings = eval { $self->_sync( $type, $found, scalar @$vector ) };
+  $warnings = [ @{ $found->{warnings} }, { id => $type->name, reason => 'index not updated: '.$self->_index_reason($@) } ]
+    unless $warnings;
 
   my @hits = $filter
     ? grep { $filter->matches( $_->{id}, $_->{data} ) } @{ $found->{records} }
@@ -400,7 +394,10 @@ checks it first. Records without an index entry, and records named in the warnin
 C<find_records>, are not found. C<warnings> are those of L</sync>.
 
 Throws C<not_searchable> when the type has no C<embed> fields and C<embedding_failed>
-when the search text cannot be embedded; dies with what the backend throws.
+when the search text cannot be embedded. When the backend cannot bring the index up to
+date, the search goes on with the index there is and C<warnings> gets one more entry
+C<< { id => $type->name, reason => 'index not updated: ...' } >>, the reason worded as in
+L</index_record>. Any other failure of the backend is thrown.
 
 =cut
 

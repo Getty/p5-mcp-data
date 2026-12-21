@@ -22,7 +22,9 @@ if ( my $reason = can_fork() ) {
   plan skip_all => $reason;
 }
 
-# Every wait below is bounded; together they stay well under this guard.
+# Every wait below is bounded on its own, and an ordinary run takes a few seconds. If
+# several of them ran out, their bounds would add up to more than 30 s: this guard then
+# ends the file, so a hung run is cut off whole.
 alarm 30;
 
 sub backend_on {

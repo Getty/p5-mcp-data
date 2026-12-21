@@ -255,10 +255,11 @@ sub from_definition {
     push @details, { field => 'embed', reason => 'must be a list of field names' };
   }
   else {
-    my %seen;
+    my ( %seen, %unknown );
     for my $name (@$embed) {
       unless ( defined $name && !ref $name && ref $raw eq 'HASH' && exists $raw->{$name} ) {
-        push @details, { field => 'embed', reason => 'names unknown field '.$class->_show($name) };
+        my $reason = 'names unknown field '.$class->_show($name);
+        push @details, { field => 'embed', reason => $reason } unless $unknown{$reason}++;
         next;
       }
       push @details, { field => 'embed', reason => 'names field '.$class->_show($name).' more than once' }

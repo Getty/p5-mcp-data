@@ -19,6 +19,10 @@ backend_ok(
     my ( $backend, $type_name ) = @_;
     $backend->dir->child( $type_name, '_type.yaml' )->spew_raw("name: [kaputt\n");
   },
+  break_record => sub {
+    my ( $backend, $type_name, $id ) = @_;
+    $backend->dir->child( $type_name, $id.'.yaml' )->spew_raw("name: [kaputt\n");
+  },
 );
 
 done_testing;

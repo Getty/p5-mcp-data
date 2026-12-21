@@ -10,6 +10,7 @@ use JSON::MaybeXS qw( JSON is_bool );
 use MCP::Data;
 use MCP::Data::Backend::YAML;
 use MCP::Data::TestHelper qw(
+  capture_stderr
   json_text
   new_app
   rpc
@@ -225,6 +226,69 @@ subtest 'a save_type that dies at start: new dies, everything is rolled back' =>
     ok( $died, 'dies '.$when.' writing: new dies' );
     is_deeply( snapshot($dir), $before, 'dies '.$when.' writing: every file and directory as before' )
       or diag( 'saves: '.json_text( $backend->saves ) );
+  }
+};
+
+# The Recording backend, and the rollback itself can fail: delete_type of the
+# named type dies, or its second save_type (the one that restores it) does.
+{
+  package MCP::Data::Test::Backend::RollbackFails;
+  use Moo;
+  extends 'MCP::Data::Test::Backend::Recording';
+  has fail_delete_of => ( is => 'ro' );
+  has fail_restore_of => ( is => 'ro' );
+  has _saved_of => ( is => 'ro', default => sub { {} } );
+  around delete_type => sub {
+    my ( $orig, $self, $name ) = @_;
+    die 'cannot delete '.$self->dir->child($name)." on purpose\n"
+      if defined $self->fail_delete_of && $name eq $self->fail_delete_of;
+    return $self->$orig($name);
+  };
+  around save_type => sub {
+    my ( $orig, $self, $type ) = @_;
+    die 'cannot restore '.$self->dir->child( $type->name )." on purpose\n"
+      if defined $self->fail_restore_of && $type->name eq $self->fail_restore_of
+      && ++$self->_saved_of->{ $type->name } > 1;
+    return $self->$orig($type);
+  };
+}
+
+subtest 'a rollback step that fails: the rest still runs and new dies with the original error' => sub {
+  # aaa_neu is created, buch redefined, ccc_neu created; the 3rd save (ccc_neu)
+  # dies after it wrote. The rollback runs ccc_neu, buch, aaa_neu.
+  my %types = (
+    aaa_neu => { %{ notiz_definition() }, name => 'aaa_neu' },
+    buch    => buch_wider(),
+    ccc_neu => { %{ notiz_definition() }, name => 'ccc_neu' },
+  );
+  for my $case (
+    [ 'the first step (delete ccc_neu) fails', { fail_delete_of => 'ccc_neu' }, 'ccc_neu',
+      sub {
+        my ( $dir, $before ) = @_;
+        ok( -d "$dir/ccc_neu", 'ccc_neu is still there' );
+        ok( !-e "$dir/aaa_neu", 'aaa_neu is deleted' );
+        is( path( $dir, 'buch', '_type.yaml' )->slurp_raw, $before->{'buch/_type.yaml'}, 'buch has its stored definition again' );
+      } ],
+    [ 'the middle step (restore buch) fails', { fail_restore_of => 'buch' }, 'buch',
+      sub {
+        my ( $dir, $before ) = @_;
+        ok( !-e "$dir/ccc_neu", 'ccc_neu is deleted' );
+        ok( !-e "$dir/aaa_neu", 'aaa_neu is deleted' );
+        isnt( path( $dir, 'buch', '_type.yaml' )->slurp_raw, $before->{'buch/_type.yaml'}, 'buch could not be restored' );
+      } ],
+  ) {
+    my ( $label, $fail, $failing_type, $check ) = @$case;
+    my ( undef, $dir ) = store_with_buch(1);
+    my $before  = snapshot($dir);
+    my $backend = MCP::Data::Test::Backend::RollbackFails->new(
+      dir => $dir, die_on => 3, die_when => 'after', %$fail,
+    );
+    my ( $stderr, $err ) = capture_stderr( sub {
+      eval { MCP::Data->new( backend => $backend, protected_types => \%types ); 1 } ? undef : $@;
+    } );
+    is( $err, "save_type failed on purpose\n", $label.': new dies with the error of the failed save, unchanged' );
+    like( $stderr, qr/rollback of protected type "\Q$failing_type\E" failed/, $label.': the failed step goes to stderr' );
+    $check->( $dir, $before );
   }
 };
 

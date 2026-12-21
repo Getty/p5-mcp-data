@@ -56,7 +56,7 @@ sub embed {
   MCP::Data::Error->throw(
     code    => 'embedding_failed',
     message => 'embedding failed: the engine returned no list of numbers',
-  ) unless $self->_is_vector($vector);
+  ) unless $self->is_vector($vector);
   return [ map { 0 + $_ } @$vector ];
 }
 
@@ -161,7 +161,7 @@ not the build.
 
 =cut
 
-sub _is_vector {
+sub is_vector {
   my ( $self, $vector ) = @_;
   return 0 unless ref $vector eq 'ARRAY' && @$vector;
   for my $n (@$vector) {
@@ -170,6 +170,16 @@ sub _is_vector {
   }
   return 1;
 }
+
+=method is_vector
+
+  my $yes = MCP::Data::Embedder->is_vector($vector);
+
+Returns 1 when C<$vector> is a non-empty array reference of finite numbers, else 0. Works
+as a class method. L<MCP::Data::Search> checks the vector of any embedder with it, so a
+stand-in embedder is held to the same rule.
+
+=cut
 
 sub error_text {
   my ( $self, $err ) = @_;
@@ -202,9 +212,34 @@ sub error_text {
   # a location the cut broke off) takes everything after it.
   $text =~ s{ $at .* }{}x;
   $text =~ s/\A //;
+  $text = $self->_collapse_repeat($text);
   # A path inside the message itself: every path-like word becomes "[path]" (k35).
   $text =~ s{(\S+)}{ $self->_path_word($1) }ge;
   return length $text ? $text : 'unknown error';
+}
+
+# "X - X" becomes "X": an HTTP client names its reason twice, once on each side of
+# the dash. X is at least 8 characters and starts and ends at a word boundary.
+sub _collapse_repeat {
+  my ( $self, $text ) = @_;
+  my $from = 0;
+  while ( ( my $at = index $text, ' - ', $from ) >= 0 ) {
+    my $room = length($text) - $at - 3;
+    my $max  = $at < $room ? $at : $room;
+    my $hit;
+    for my $len ( reverse 8 .. $max ) {
+      my $start = $at - $len;
+      next if $start > 0 && substr( $text, $start - 1, 1 ) !~ /\s/;
+      my $after = substr $text, $at + 3 + $len, 1;
+      next if length $after && $after !~ /\W/;
+      next unless substr( $text, $start, $len ) eq substr( $text, $at + 3, $len );
+      substr( $text, $start, $len + 3, '' );
+      $hit = $start;
+      last;
+    }
+    $from = defined $hit ? $hit : $at + 3;
+  }
+  return $text;
 }
 
 # One word of error text: "[path]" in place of its core when that holds a "/"
@@ -261,6 +296,9 @@ end, with it: from C<look at /docs please. Error at /x/J.pm line 3.> only C<look
 left. When in doubt it removes too much rather than too little. Text after a location,
 such as Perl's C<< , <$fh> line 3. >>, stays. Returns C<unknown error> when nothing is
 left.
+
+A text of at least 8 characters that is followed by C< - > and the same text again, as
+an HTTP client words a refused connection, is shown once.
 
 A path that is part of the message itself is replaced by C<[path]> after the locations
 are gone: every word with a C</> or C<\> anywhere in it, once the quotes, brackets and

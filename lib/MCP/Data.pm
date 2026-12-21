@@ -701,8 +701,8 @@ sub _record_tool_specs {
         'gt, gte, lt and lte are not allowed on boolean, list and ref fields; list fields allow only',
         'contains and exists. The pseudo field id can be filtered and sorted as text.',
         'A record without the field matches no condition but exists: false.',
-        'Returns records, total (matches before limit and offset) and warnings (files that could',
-        'not be read or do not fit the type, and .yaml files whose name is not a valid record id).',
+        'Returns records, total (matches before limit and offset) and warnings (records that could',
+        'not be read or do not fit the type, and stored items whose name is not a valid record id).',
       ),
       annotations => $self->_annotations( readOnlyHint => 1, idempotentHint => 1 ),
       method      => '_tool_record_query',
@@ -733,7 +733,7 @@ sub _search_tool_specs {
         'Only types with embed fields can be searched.',
         'filter narrows the records first, as in record_query.',
         'Returns records with score (higher is more similar), most similar first, and warnings',
-        '(records that could not be read or embedded, and .yaml files whose name is not a valid',
+        '(records that could not be read or embedded, and stored items whose name is not a valid',
         'record id).',
       ),
       annotations => $self->_annotations( readOnlyHint => 1, idempotentHint => 1, openWorldHint => 1 ),
@@ -1453,7 +1453,10 @@ entry and is never found. A record whose text could not be embedded keeps its ol
 entry, if it has one, and is found only with it; it is named in C<warnings>, as are the
 records the backend cannot read or that do not fit the type, and misnamed C<.yaml> files
 (as in L</record_query>). A record whose vector has another length than the search
-text's gets the warning C<embedding has N numbers, the index M> and no entry. C<warnings>
+text's gets the warning C<embedding has N numbers, the index M> and no entry. When the
+index cannot be brought up to date at all (the backend cannot write it), the search runs on
+the index there is and C<warnings> has one more entry, C<< { "id": "<type>", "reason": "index
+not updated: ..." } >> (the type's name, not a record id). C<warnings>
 is always present, often empty.
 
 C<not_searchable> when the type names no C<embed> fields, C<embedding_failed> when the

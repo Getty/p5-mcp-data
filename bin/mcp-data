@@ -196,9 +196,18 @@ elsif ( defined $embedding{model} || defined $embedding{url} ) {
   usage_error('--embedding-model and --embedding-url need --embedding-engine');
 }
 
+# The program's own place ("at lib/X.pm line 12.") ends a Perl error; it helps
+# nobody who runs the program.
+sub without_location {
+  my ( $text ) = @_;
+  $text =~ s/\s+at \S+ line \d+\.?\s*\z//;
+  $text =~ s/\s+\z//;
+  return $text;
+}
+
 my $backend = eval { MCP::Data::Backend::YAML->new( dir => $dir ) };
 unless ($backend) {
-  print STDERR 'mcp-data: cannot use '.$dir_source.': '.$@;
+  print STDERR 'mcp-data: cannot use '.$dir_source.': '.without_location($@)."\n";
   exit 1;
 }
 
@@ -218,7 +227,7 @@ unless ($data) {
     print STDERR '- '.( $_->{field} // $_->{id} // '' ).': '.( $_->{reason} // '' )."\n" for @{ $err->details || [] };
   }
   else {
-    print STDERR 'mcp-data: cannot use '.$dir_source.': '.$err;
+    print STDERR 'mcp-data: cannot use '.$dir_source.': '.without_location($err)."\n";
   }
   exit 1;
 }

@@ -85,3 +85,14 @@ Revision history for MCP-Data
     and only a loopback address may be listened on. Requires Mojolicious
     9.49.
   - The configuration refuses api.swagger_ui without api.openapi.
+  - type_define reports an unknown field in embed once, also when embed
+    lists it twice.
+  - record_search keeps answering when the vector index cannot be written:
+    it searches the index there is, and warnings names the type with
+    "index not updated". Tool texts name no file format of one backend.
+  - Error texts of an embedding engine show a reason it states twice, such
+    as a refused connection, once. mcp-data prints no source location when
+    --dir cannot be used.
+  - MCP::Data::Test::Backend checks the invalid_argument errors of
+    reset_vectors, nearest_vectors and put_vector before reset_vectors;
+    an optional break_record hook checks unreadable_record.

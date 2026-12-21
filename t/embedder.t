@@ -652,4 +652,37 @@ subtest '(4) the word the cut at 2000 characters breaks off is dropped' => sub {
   }
 };
 
+subtest 'error_text shows a text the engine repeats once' => sub {
+  my $conn = "Can't connect to 127.0.0.1:1 (Connection refused)";
+  for my $case (
+    [ 'X - X inside the message',
+      "Langertha::Engine::Ollama request failed: 500 $conn - $conn Connection refused at /x/LWP/Protocol/http.pm line 49. at /x/Ollama.pm line 114.",
+      "Langertha::Engine::Ollama request failed: 500 $conn Connection refused" ],
+    [ 'X - X at the start', "$conn - $conn", $conn ],
+    [ 'different texts around the dash stay', 'request failed - connection refused', 'request failed - connection refused' ],
+    [ 'a short repeat stays', 'a - a', 'a - a' ],
+    [ 'text after the repeat stays', "$conn - $conn and more", "$conn and more" ],
+    [ 'a dash inside a word is no separator', 'timeout-timeout', 'timeout-timeout' ],
+    [ 'the second text is only a part of the first', "$conn - Can't connect", "$conn - Can't connect" ],
+    [ 'two separators, the first repeats', "$conn - $conn - done", "$conn - done" ],
+  ) {
+    my ( $label, $in, $want ) = @$case;
+    is( MCP::Data::Embedder->error_text($in), $want, $label );
+  }
+  my $engine = bless {}, 'Local::Dies';
+  {
+    package Local::Dies;
+    sub simple_embedding { die "refused here - refused here\n" }
+    sub embedding_model  { 'm' }
+  }
+  my $err = eval { MCP::Data::Embedder->new( engine => $engine )->embed('x'); 1 } ? undef : $@;
+  is( blessed($err) ? $err->message : '', 'embedding failed: refused here', 'embed: the message says it once' );
+};
+
+subtest 'is_vector: a non-empty list of finite numbers' => sub {
+  ok( MCP::Data::Embedder->is_vector($_), 'a vector: '.join( ',', @$_ ) ) for [ 1 ], [ 0, -1.5, '2e3' ];
+  ok( !MCP::Data::Embedder->is_vector($_), 'no vector: '.( defined $_ ? ref $_ || $_ : 'undef' ) )
+    for undef, 'x', {}, [], [ 'a' ], [ undef ], [ [1] ], [ 'nan' ], [ 'inf' ], [ 9**9**9 ];
+};
+
 done_testing;

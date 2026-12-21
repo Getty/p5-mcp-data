@@ -172,6 +172,21 @@ subtest '--dir creates a missing directory' => sub {
   ok( -d $new, 'directory was created' );
 };
 
+subtest '--dir that cannot be used: exit 1, one line naming it, no source location' => sub {
+  my $tmp  = tempdir;
+  my $file = $tmp->child('eine-datei');
+  $file->spew_utf8("no directory\n");
+  my $dir = $file->child('daten');
+  my $run = run_bin('', '--dir', "$dir");
+  ok( $run->{finished}, 'process ends' );
+  is( $run->{exit}, 1, 'exit code 1' );
+  is( $run->{out}, '', 'stdout empty' );
+  like( $run->{err}, qr/\Amcp-data: cannot use --dir \Q$dir\E: \S/, 'stderr names --dir and the directory' )
+    or diag $run->{err};
+  unlike( $run->{err}, qr/\bat \S+ line \d+/, 'no "at FILE line N" of the program' );
+  is( scalar( () = $run->{err} =~ /\n/g ), 1, 'one line' ) or diag $run->{err};
+};
+
 subtest 'Langertha is not loaded without embedding' => sub {
   my $dir = tempdir;
   my $code = 'use MCP::Data; use MCP::Data::Backend::YAML; '

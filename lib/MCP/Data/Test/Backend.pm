@@ -25,15 +25,17 @@ sub backend_ok {
   my ( $factory, $name, %opt ) = @_;
   croak __PACKAGE__.'::backend_ok needs a code ref that builds a fresh, empty backend'
     unless ref $factory eq 'CODE';
-  my @unknown = grep { $_ ne 'break_type' } sort keys %opt;
+  my @unknown = grep { $_ ne 'break_type' && $_ ne 'break_record' } sort keys %opt;
   croak __PACKAGE__.'::backend_ok unknown option '.join( ', ', @unknown ) if @unknown;
-  croak __PACKAGE__.'::backend_ok option break_type needs a code ref'
-    if exists $opt{break_type} && ref $opt{break_type} ne 'CODE';
+  for my $option (qw( break_type break_record )) {
+    croak __PACKAGE__.'::backend_ok option '.$option.' needs a code ref'
+      if exists $opt{$option} && ref $opt{$option} ne 'CODE';
+  }
   $name //= 'backend';
   local $Test::Builder::Level = $Test::Builder::Level + 1;
   return subtest 'backend contract: '.$name => sub {
     subtest types      => sub { _test_types( $factory->() ) };
-    subtest unreadable => sub { _test_unreadable( $factory->(), $opt{break_type} ) };
+    subtest unreadable => sub { _test_unreadable( $factory->(), @opt{qw( break_type break_record )} ) };
     subtest records    => sub { _test_records( $factory->() ) };
     subtest characters => sub { _test_characters( $factory->() ) };
     subtest names      => sub { _test_names( $factory->() ) };
@@ -191,17 +193,36 @@ sub _test_types {
 #### unreadable (only with a break_type hook)
 
 sub _test_unreadable {
-  my ( $backend, $break ) = @_;
-  plan skip_all => 'no break_type hook given to backend_ok, so unreadable_type of load_type is not checked'
-    unless $break;
+  my ( $backend, $break_type, $break_record ) = @_;
+  plan skip_all => 'no break_type or break_record hook given to backend_ok, so unreadable_type and unreadable_record are not checked'
+    unless $break_type || $break_record;
 
-  $backend->save_type( _kontakt() );
-  $backend->save_type( _firma() );
-  $break->( $backend, 'kontakt' );
+  if ($break_type) {
+    $backend->save_type( _kontakt() );
+    $backend->save_type( _firma() );
+    $break_type->( $backend, 'kontakt' );
 
-  _throws( sub { $backend->load_type('kontakt') }, 'unreadable_type',
-    'load_type of a broken definition throws unreadable_type' );
-  is_deeply( $backend->type_names, [ qw( firma kontakt ) ], 'type_names still lists the broken type' );
+    _throws( sub { $backend->load_type('kontakt') }, 'unreadable_type',
+      'load_type of a broken definition throws unreadable_type' );
+    is_deeply( $backend->type_names, [ qw( firma kontakt ) ], 'type_names still lists the broken type' );
+  }
+
+  if ($break_record) {
+    my $type = _firma();
+    $backend->save_type($type);
+    $backend->create_record( 'firma', $_, { name => 'Firma '.$_ } ) for qw( 0001 0002 0003 );
+    $break_record->( $backend, 'firma', '0002' );
+
+    _throws( sub { $backend->get_record( 'firma', '0002' ) }, 'unreadable_record',
+      'get_record of a broken record throws unreadable_record' );
+    my $found = eval { $backend->find_records( $type, undef ) };
+    ok( $found, 'find_records lives with a broken record' ) or diag( 'exception: '.$@ );
+    is_deeply( _ids( $found->{records} ), [ qw( 0001 0003 ) ], 'find_records returns the readable records' )
+      if $found;
+    is_deeply( [ map { $_->{id} } @{ $found->{warnings} // [] } ], ['0002'], 'and names the broken one in warnings' )
+      if $found;
+    is_deeply( $backend->get_record( 'firma', '0001' ), { name => 'Firma 0001' }, 'a readable record is untouched' );
+  }
 }
 
 #### records
@@ -402,6 +423,11 @@ sub _test_vectors {
     'without an index the state is empty' );
 
   my %hash = map { $_ => sha256_hex( 'name: Nummer '.$_."\n" ) } qw( 0001 0002 0003 0004 );
+  _throws( sub { $backend->put_vector( 'kontakt', '0001', $hash{'0001'}, [ 1, 0, 0 ] ) },
+    'invalid_argument', 'put_vector before reset_vectors throws invalid_argument' );
+  is_deeply( $backend->vector_state('kontakt'), { model => undef, dimensions => undef, hashes => {} },
+    'a rejected put_vector before reset_vectors stores nothing' );
+  is_deeply( $backend->nearest_vectors( 'kontakt', [ 1, 0, 0 ], 10, undef ), [], 'without an index nothing is found' );
   $backend->reset_vectors( 'kontakt', 'fake-1', 3 );
   $backend->put_vector( 'kontakt', '0001', $hash{'0001'}, [ 1, 0, 0 ] );
   $backend->put_vector( 'kontakt', '0002', $hash{'0002'}, [ 0, 1, 0 ] );
@@ -466,6 +492,42 @@ sub _test_vectors {
   is_deeply( $backend->nearest_vectors( 'kontakt', [ 1, 0 ], 10, undef ), [], 'after reset nothing is found' );
   _lives( sub { $backend->put_vector( 'kontakt', '0001', $hash{'0001'}, [ 1, 0 ] ) },
     'after reset the new dimensions apply' );
+
+  # A wrong argument changes nothing: the state is still fake-2, 2 dimensions, one entry.
+  my $state_after = sub { $backend->vector_state('kontakt') };
+  my $kept = $state_after->();
+  for my $case (
+    [ 'dimensions 0',        [ 'fake-3', 0 ] ],
+    [ 'dimensions -1',       [ 'fake-3', -1 ] ],
+    [ 'dimensions 1.5',      [ 'fake-3', 1.5 ] ],
+    [ 'dimensions text',     [ 'fake-3', 'many' ] ],
+    [ 'dimensions undef',    [ 'fake-3', undef ] ],
+    [ 'dimensions a list',   [ 'fake-3', [3] ] ],
+    [ 'a model that is a reference', [ [], 3 ] ],
+  ) {
+    my ( $label, $args ) = @$case;
+    _throws( sub { $backend->reset_vectors( 'kontakt', @$args ) }, 'invalid_argument',
+      'reset_vectors with '.$label.' throws invalid_argument' );
+  }
+  is_deeply( $state_after->(), $kept, 'a rejected reset_vectors leaves the index as it was' );
+
+  for my $case (
+    [ 'limit -1',     [ [ 1, 0 ], -1, undef ] ],
+    [ 'limit 1.5',    [ [ 1, 0 ], 1.5, undef ] ],
+    [ 'limit text',   [ [ 1, 0 ], 'ten', undef ] ],
+    [ 'limit undef',  [ [ 1, 0 ], undef, undef ] ],
+    [ 'ids a text',   [ [ 1, 0 ], 10, '0001' ] ],
+    [ 'ids an object', [ [ 1, 0 ], 10, {} ] ],
+    [ 'a vector that is too short', [ [1], 10, undef ] ],
+    [ 'a vector that is too long',  [ [ 1, 0, 0 ], 10, undef ] ],
+    [ 'a vector with a non-number', [ [ 'a', 0 ], 10, undef ] ],
+    [ 'a vector that is no list',   [ 'one', 10, undef ] ],
+  ) {
+    my ( $label, $args ) = @$case;
+    _throws( sub { $backend->nearest_vectors( 'kontakt', @$args ) }, 'invalid_argument',
+      'nearest_vectors with '.$label.' throws invalid_argument' );
+  }
+  _lives( sub { $backend->nearest_vectors( 'kontakt', [ 1, 0 ], 0, undef ) }, 'nearest_vectors with limit 0 lives' );
 }
 
 1;
@@ -543,19 +605,31 @@ A database backend would, for example, write text that is no definition into the
 of the type. Without the hook the C<unreadable> part is skipped, and its skip message
 says why.
 
+The same holds for C<unreadable_record> and the C<break_record> hook. It is called once,
+with the backend, the type name C<firma> and the record id C<0002>, after C<firma> was
+saved with the records C<0001>, C<0002> and C<0003>, and must leave the stored record
+C<0002> unreadable while the other two stay readable. The YAML backend's test writes
+broken YAML into the record file:
+
+  break_record => sub {
+    my ( $backend, $type_name, $id ) = @_;
+    $backend->dir->child( $type_name, $id.'.yaml' )->spew_raw("name: [kaputt\n");
+  },
+
 =head1 FUNCTIONS
 
 =func backend_ok
 
   backend_ok( $factory, $name );
   backend_ok( $factory, $name, break_type => sub { my ( $backend, $type_name ) = @_; ... } );
+  backend_ok( $factory, $name, break_record => sub { my ( $backend, $type_name, $id ) = @_; ... } );
 
 Runs the whole contract as one subtest named C<backend contract: $name>. C<$factory> is a
 code reference that returns a fresh, empty backend; C<$name> defaults to C<backend>.
 The optional C<break_type> is a code reference that makes the stored definition of the
-named type unreadable (see L</Checking unreadable definitions>). Returns what
-L<Test::More/subtest> returns, true when every check passed. Croaks when C<$factory> or
-C<break_type> is not a code reference, and on an unknown option. Exported by default.
+named type unreadable, the optional C<break_record> one record (see L</Checking unreadable definitions>). Returns what
+L<Test::More/subtest> returns, true when every check passed. Croaks when C<$factory>,
+C<break_type> or C<break_record> is not a code reference, and on an unknown option. Exported by default.
 
 =head1 WHAT IT CHECKS
 
@@ -572,8 +646,11 @@ replace), C<delete_type>, and that a new type has no records.
 
 =item unreadable
 
-Only with a C<break_type> hook, skipped otherwise: C<load_type> of a broken definition
-throws C<unreadable_type>, and C<type_names> still lists that type.
+Only with a C<break_type> hook or a C<break_record> hook, skipped without either. With
+C<break_type>: C<load_type> of a broken definition throws C<unreadable_type>, and
+C<type_names> still lists that type. With C<break_record>: C<get_record> of a broken
+record throws C<unreadable_record>, and C<find_records> returns the readable records and
+names the broken one in C<warnings>.
 
 =item records
 
@@ -613,13 +690,16 @@ without an index), C<reset_vectors>, C<put_vector> (replacing hash and vector),
 C<delete_vector> (also of an entry that does not exist) and C<nearest_vectors> with
 cosine scores, ties by id, restriction to ids, a limit and zero vectors. Errors:
 C<invalid_argument> from C<put_vector> for a vector of the wrong length or with a
-non-number, storing nothing; C<invalid_name> from C<vector_state> for a bad type name
+non-number, and before C<reset_vectors>, storing nothing; from C<reset_vectors> for
+dimensions that are no positive whole number and for a model that is a reference, leaving
+the index as it was; from C<nearest_vectors> for a limit that is no whole number of 0 or
+more, for ids that are neither a list nor undef, and for a vector that is no list of
+numbers of the index's length; C<invalid_name> from C<vector_state> for a bad type name
 and from C<put_vector> for a bad id; C<unknown_type> from all five methods.
 
 =back
 
-Not checked are C<unreadable_record>, the C<invalid_argument> errors of
-C<reset_vectors> and C<nearest_vectors>, and C<put_vector> before C<reset_vectors>; a
-backend's own tests cover those.
+Not checked is C<unreadable_record> without a C<break_record> hook (see
+L</Checking unreadable definitions>); a backend's own tests cover that.
 
 =cut
