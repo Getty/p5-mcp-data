@@ -1,0 +1,32 @@
+---
+class: standard
+completed: 2026-12-21T08:10:08Z
+created: 2026-12-10T03:50:32Z
+id: 41
+priority: high
+started: 2026-12-21T08:10:08Z
+status: done
+tags:
+- api
+- config
+title: REST-Server MCP::Data::REST und mcp-data-api
+updated: 2026-12-21T08:10:08Z
+---
+
+Bauplan docs/superpowers/plans/2026-12-10-config-and-rest-api.md, Aufgabe 4. Entwurf docs/superpowers/specs/2026-12-10-config-and-rest-api-design.md, Fakten docs/research/rest-api.md. Owner: 'einfach loslegen mit dem sicheren Weg'.
+
+Aus k42 Review: Record-Ids 'query' und 'search' kollidieren mit /data/{type}/query und /search (nur POST). Mojolicious-Routen trennen nach Methode, also GET/PATCH/PUT/DELETE /data/t/query muss den Datensatz 'query' treffen - Test dafuer; im OpenAPI-POD als Grenze nennen.
+
+Start: Worker REST.pm + bin/mcp-data-api + cpanfile, dazu k42-Routen /openapi.json und /docs (gleiche Datei); Test-Writer t/rest-*.t. Data.pm ist in k39-Review: nicht anfassen.
+
+2026-12-10 05:34 Test-writer: added the tests t/rest-routes.t, t/rest-auth.t, t/rest-openapi.t and t/rest-bin.t, with the helper t/lib/MCP/Data/TestREST.pm, all staged. On HEAD without the worker's code they fail. 27 of 28 mutants of REST.pm are killed. The one that survives (an array body taken as an empty object) ends in the same invalid_argument. rest-bin.t failed against the first bin: under EV, SIGTERM did not stop an idle server. It passes since the worker added a recurring 1 s timer. A locked schema answers 403 schema_locked. Runs: prove -lr t, 35 files / 693 tests, PASS; dzil test in a scratch clone, 37 files / 708 tests, PASS.
+
+Worker fertig: REST.pm, bin/mcp-data-api, cpanfile Mojolicious 9.49; Routen trennen nach Methode (Ids query/search erreichbar); EV-Leerlauf-Bug bei SIGTERM behoben (1s-Timer). Eigene Wahl: 401 'unauthorized', 404 'not_found', unbekannte Route vor Auth; Pfad-Arg im Body -> 400; swagger_ui ohne openapi abgelehnt. Offen fuer spaeter: Setup-Code aus bin/mcp-data doppelt; Config soll swagger_ui ohne openapi ablehnen; OpenAPI listet unauthorized/not_found nicht; OpenAPI-POD query/search-Grenze. Warte auf Tests.
+
+Tests fertig (rest-routes/auth/openapi/bin, 27/28 Mutanten, 1 aequivalent). dzil 708. Review (k41 + k42-Routen), baut auf k39-Stand.
+
+Review 1: zurueck. Worker: (1) CSRF: Body-Routen nur mit Content-Type application/json (sonst 400 invalid_argument), _method-Override abschalten; (2) GET filter/sort mit Nicht-ASCII (Query schon dekodiert, kein utf8-Decode); (3) zu grosser Body -> 413 mit klarer Meldung; (5) --listen mit Query (?fd=) ablehnen; (7) ohne Auth (Loopback) Host-Header nur localhost/127.x/[::1] (DNS-Rebinding), sonst 403; OpenAPI listet unauthorized/not_found. (4) 404 vor Auth: so lassen. Tests: Content-Type text/plain mit gueltigem JSON, _method, Nicht-ASCII-Filter, 413, Host-Check, fd-listen, Auth-Mutanten (Bearer gegen users, Wort nach Token, UTF-8 vor Hash, X-API-Key-Reihenfolge); rest-bin.t darf keinen Server-Prozess zuruecklassen (verwaister 82612 gefunden, gestoppt).
+
+Gestoppt am 2026-12-10 vor dem Umzug: Worker hatte mit den Review-Fixes begonnen (REST.pm hat ungestagte Aenderungen), Test-Writer ebenfalls. Weiter: Review-1-Funde (vorige Notiz) beheben, Tests, dann Review 2. Stand wird mit dem Umzug uebergeben.
+
+2026-12-10 06:02 WIP commit 07cb088 on main (owner's decision, for the move to another machine): k41 state as it stood, unreviewed; the review-1 fix in lib/MCP/Data/REST.pm is incomplete (CSRF Content-Type/_method, non-ASCII GET filter, oversized body answer, --listen ?fd= bypass, Host check without auth). prove -lr t: PASS, 35 files, 693 tests; the open findings have no tests yet. Card not moved.
