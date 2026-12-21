@@ -1,0 +1,24 @@
+---
+class: standard
+completed: 2026-12-21T08:10:28Z
+created: 2026-12-10T03:50:33Z
+id: 43
+priority: high
+started: 2026-12-21T08:10:28Z
+status: done
+tags:
+- api
+- config
+title: Doku Konfiguration und REST-API
+updated: 2026-12-21T08:10:28Z
+---
+
+Bauplan docs/superpowers/plans/2026-12-10-config-and-rest-api.md, Aufgabe 6. Entwurf docs/superpowers/specs/2026-12-10-config-and-rest-api-design.md, Fakten docs/research/rest-api.md. Owner: 'einfach loslegen mit dem sicheren Weg'.
+
+Teil 1 (Konfiguration, schema locked, geschuetzte Typen) startet jetzt; Teil 2 (REST-API, mcp-data-api) nach k41-Review.
+
+Teil 1 fertig: README Abschnitt Configuration, Optionen, Exit-Codes, Tools/Errors-Tabellen; Config.pm POD vervollstaendigt. Alles live nachgeprueft. Review Teil 1.
+
+Teil 1 Review: bestanden (dzil 663, alle Aussagen live nachgestellt). Fuer Teil 2: Config.pm:86 'names only line and column' -> 'never quotes the text of the line'; README:195 und :596 nach k41 anpassen.
+
+2026-12-10 05:48 Part 1 (docs) committed: ad2eb1d (README.md section Configuration, MCP::Data::Config POD), ba515d4 (design spec 2026-12-09: lifted non-goals marked). No Changes entry: docs of the k39 feature, which has its entry. dzil test on a fresh clone of ba515d4: 33 files, 663 tests, PASS. Card stays in-progress for part 2 (REST docs).
