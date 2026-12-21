@@ -1,0 +1,15 @@
+---
+class: standard
+completed: 2026-12-21T08:42:15Z
+created: 2026-12-10T04:08:20Z
+id: 46
+priority: low
+started: 2026-12-21T08:42:15Z
+status: done
+tags:
+- errors
+title: 'type_define: doppelter embed-Name ergibt doppelte Meldung'
+updated: 2026-12-21T08:42:15Z
+---
+
+Aus k38: MCP::Data::Type->from_definition meldet 'embed: names unknown field "x"' zweimal, wenn embed denselben unbekannten Namen zweimal nennt. Verstoesst gegen 'jede Einzelheit einmal' und erreicht den Client ueber type_define. Check: prove -lr t, dzil test.
