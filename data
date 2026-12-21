@@ -1,0 +1,21 @@
+---
+class: standard
+completed: 2026-12-21T08:42:05Z
+created: 2026-12-10T03:22:19Z
+id: 37
+priority: low
+started: 2026-12-21T08:42:05Z
+status: done
+tags:
+- cleanup
+title: Kleinkram aus der Doku-Runde
+updated: 2026-12-21T08:42:05Z
+---
+
+Aus k33/k34: (1) record_query/record_search-Beschreibungen nennen .yaml-Dateien (backend-spezifisch im Client-Text). (2) _is_vector doppelt in Search.pm und Embedder.pm. (3) YAML nearest_vectors prueft ids nicht mit valid_id (ignoriert falsche). (4) Vertragstest prueft nicht: invalid_argument von reset_vectors/nearest_vectors, put_vector vor reset_vectors, unreadable_record. (5) Langertha-Verbindungsfehler wiederholt sich in der Warnung ('Can't connect ... - Can't connect ...'). (6) --dir-Fehler auf stderr endet mit 'at .../YAML.pm line N' (nur Betreiber). Check: prove -lr t, dzil test.
+
+Dazu aus k36: isa($self->error_class) in Backend/YAML.pm (~307, ~405) und Search.pm (~205, ~261) auf isa('MCP::Data::Error') umstellen.
+
+Aus k47 Review: (a) README:344 und YAML.pm:161 'unless a writable .lock' ergaenzen: record_search geht dann nur, wenn der Vektorindex nichts schreiben muss. (b) Kommentar t/backend-yaml-lock.t:25 (alarm 30) stimmt nicht mehr. (c) Pruefen: record_search mit nicht schreibbarem Index gibt internal statt warnings-Eintrag - Regel 'Index nicht synchron = warnings' gilt?
+
+2026-12-21 08:41 Punkt 3 (nearest_vectors ignoriert falsche ids) bewusst unveraendert: dokumentierter Vertrag. Empfehlung: so lassen. (c) war ein Fehler und ist behoben.
