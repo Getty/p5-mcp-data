@@ -115,7 +115,9 @@ on stderr; no line holds a key or a password.
 
 The address to listen on, an C<http://> or C<https://> URL with host and port, such as
 C<http://127.0.0.1:3000> or C<http://[::1]:3000>. It wins over C<api.listen> of the
-file; the default of both is C<http://127.0.0.1:3000>.
+file; the default of both is C<http://127.0.0.1:3000>. The address must have no query:
+Mojolicious would take C<?fd=3> as a file descriptor to listen on, whatever host the
+address names.
 
 =opt --help
 
@@ -152,6 +154,10 @@ my $listen = $opt{listen} // $api->{listen};
 my $url    = Mojo::URL->new($listen);
 start_error( 'listen address '.$listen.' must be an http:// or https:// URL with a host' )
   unless ( $url->scheme // '' ) =~ /\Ahttps?\z/ && length( $url->host // '' );
+# Mojo::Server::Daemon takes fd=N from the query and listens on that file
+# descriptor whatever host is named, which would void the loopback check.
+start_error( 'listen address '.$listen.' must not have a query' )
+  if $listen =~ /[?#]/ || length( $url->query->to_string // '' );
 start_error( 'listen address '.$listen.' is no loopback address; without api.keys or api.users the API only listens on 127.0.0.1, ::1 or localhost' )
   unless @{ $api->{keys} } || @{ $api->{users} } || is_loopback( $url->host );
 

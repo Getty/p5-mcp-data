@@ -162,7 +162,7 @@ subtest 'request and response schemas, error schema, status codes' => sub {
 
   for my $m (qw( get patch delete )) {
     is_deeply( codes_of( $doc->{paths}{'/data/kontakt/{id}'}{$m}{responses}{404} ),
-      [qw( unknown_type unknown_record )], $m.' record: 404 names unknown_type, unknown_record' );
+      [qw( unknown_type unknown_record not_found )], $m.' record: 404 names unknown_type, unknown_record, not_found' );
   }
 
   my $create = $doc->{paths}{'/data/kontakt'}{post};
@@ -236,6 +236,12 @@ subtest 'auth: securitySchemes only for configured schemes, global alternatives'
   is_deeply( $ss->{basic},   { type => 'http',   scheme => 'basic' }, 'basic' );
   is_deeply( $doc->{security}, [ { api_key => [] }, { basic => [] }, { bearer => [] } ], 'alternatives' );
   ok( $doc->{paths}{'/data/kontakt'}{get}{responses}{401}, '401 with auth' );
+  for my $op ( [ '/data/kontakt', 'get' ], [ '/data/kontakt', 'post' ], [ '/types/{name}', 'put' ], [ '/types', 'get' ] ) {
+    is_deeply( codes_of( $doc->{paths}{ $op->[0] }{ $op->[1] }{responses}{401} ), ['unauthorized'],
+      uc( $op->[1] ).' '.$op->[0].': 401 names unauthorized' );
+  }
+  is_deeply( codes_of( $doc->{paths}{'/data/kontakt'}{get}{responses}{404} ), [qw( unknown_type not_found )],
+    '404 of a query names unknown_type and not_found' );
   ok( $doc->{paths}{'/data/kontakt'}{post}{responses}{403}, 'write gets 403 (access_denied) with auth' );
   ok( !$doc->{paths}{'/data/kontakt'}{get}{responses}{403}, 'read gets no 403' );
 

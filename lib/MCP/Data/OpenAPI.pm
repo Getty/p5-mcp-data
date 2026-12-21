@@ -79,11 +79,21 @@ A type whose definition cannot be read (a C<warnings> entry of C<type_list>) is 
 Every operation lists the codes of L<MCP::Data::Error> it can answer with, grouped by
 HTTP status: C<400> for C<invalid_*>, C<dangling_ref> and C<not_searchable>, C<403> for C<type_protected>
 and, with authentication, C<access_denied> on writing operations, C<404> for
-C<unknown_type> and C<unknown_record>, C<409> for C<record_exists>, C<type_not_empty>,
+C<unknown_type>, C<unknown_record> and C<not_found> (no such route, such as an id with a C</>), C<409> for C<record_exists>, C<type_not_empty>,
 C<type_referenced> and C<type_incompatible>, C<502> for C<embedding_failed>, C<500> for
 C<unreadable_type> and C<unreadable_record> (a stored file that cannot be read; the
 message says which) and for C<internal> (a fixed text, the details go to the server
-log). With any authentication configured every operation also lists C<401>.
+log). With any authentication configured every operation also lists C<401> with C<unauthorized>.
+
+=head2 Limits
+
+The record ids C<query> and C<search> are valid ids, and the server finds them by method:
+C<GET>, C<PATCH>, C<PUT> and C<DELETE> on C</data/{type}/query> are the record C<query>.
+The document cannot say so. OpenAPI matches a concrete path before a path template, and
+C</data/{type}/query> and C</data/{type}/search> are concrete paths with C<POST> only, so a
+validator or a generated client that follows the specification treats C<GET
+/data/{type}/query> as an operation that does not exist. Use such ids over plain HTTP, or
+choose other ids.
 
 =cut
 
@@ -715,6 +725,7 @@ sub _responses {
   my ( $self, $ctx, $op, $type ) = @_;
   my %errors = map { $_ => [ @{ $op->{errors}{$_} } ] } keys %{ $op->{errors} // {} };
   unshift @{ $errors{403} }, 'access_denied' if $ctx->{auth} && $op->{write};
+  push @{ $errors{404} }, 'not_found' if $errors{404};
   push @{ $errors{500} }, 'internal';
   my %responses = (
     $op->{status} => {
@@ -724,7 +735,7 @@ sub _responses {
     ( map { $_ => $self->_error_response( 'Error code '.join( ', ', @{ $errors{$_} } ).'.'
       .( $_ == 500 ? ' For internal the server log has the details.' : '' ) ) } keys %errors ),
   );
-  $responses{401} = $self->_error_response('No valid credentials; WWW-Authenticate names each accepted scheme.')
+  $responses{401} = $self->_error_response('Error code unauthorized. No valid credentials; WWW-Authenticate names each accepted scheme.')
     if $ctx->{auth};
   return \%responses;
 }

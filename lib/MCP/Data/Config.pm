@@ -83,8 +83,7 @@ as C<field: reason>, joined by C<;>. C<field> is the path in the file, such as
 C<api.keys[1].key_env>, C<api.keys[1]> for a problem of the whole entry,
 C<types.author.fields.name> for a field definition or C<types.author.embed> for a key of
 the type definition; a problem of the file itself has C<file>. No message ever holds a
-key or a password, and a YAML syntax error names only line and column, never the text of
-the line.
+key or a password, and a YAML syntax error never quotes the text of the line.
 
 A secret given through C<key_env> or C<password_env> is read from the environment when
 the object is built; L</api> holds it as C<key> or C<password>, like one given directly.
@@ -159,7 +158,8 @@ A hash, also when the configuration has no C<api> section:
   }
 
 C<keys> and C<users> hold the secrets resolved, C<*_env> replaced by the value of the
-variable. C<openapi> and C<swagger_ui> are C<1> or C<0>.
+variable. C<openapi> and C<swagger_ui> are C<1> or C<0>; C<swagger_ui> C<1> needs C<openapi> C<1>,
+else the file is invalid.
 
 =cut
 
@@ -400,6 +400,8 @@ sub _check_api {
     if ( defined $bool ) { $checked{$key} = $bool }
     else { push @$details, { field => 'api.'.$key, reason => 'must be true or false' } }
   }
+  push @$details, { field => 'api.swagger_ui', reason => 'needs api.openapi, which serves the document it shows' }
+    if $checked{swagger_ui} && !$checked{openapi};
   my %seen;
   $checked{keys}  = $self->_check_credentials( $api->{keys},  'keys',  'key',      \%seen, $details );
   $checked{users} = $self->_check_credentials( $api->{users}, 'users', 'password', \%seen, $details );

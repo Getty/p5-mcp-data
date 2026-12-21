@@ -4,6 +4,7 @@ use Test::More;
 use FindBin;
 use lib $FindBin::Bin.'/lib';
 
+use Encode qw( encode );
 use Mojo::Util qw( b64_encode );
 
 use MCP::Data::TestHelper qw( capture_stderr firma_definition );
@@ -145,6 +146,65 @@ subtest 'wrong, empty and malformed credentials: 401' => sub {
     error_is( $t, 401, undef, $label );
     like( challenges($t), qr/\b(?:Bearer|Basic)\b/i, $label.': WWW-Authenticate is set' );
   }
+};
+
+subtest 'a secret works only as what it is' => sub {
+  my $t = setup()->{t};
+  my @cases = (
+    [ 'a password as Bearer'         => { Authorization => 'Bearer '.$SECRET{pw_write} } ],
+    [ 'a password as X-API-Key'      => { 'X-API-Key' => $SECRET{pw_write} } ],
+    [ 'a key as Basic user name'     => { Authorization => basic_header( $SECRET{key_write} => $SECRET{pw_write} ) } ],
+    [ 'a key as Basic password'      => { Authorization => basic_header( frank => $SECRET{key_write} ) } ],
+    [ 'the name of a user as Bearer' => { Authorization => 'Bearer frank' } ],
+    [ 'user:password as Bearer'      => { Authorization => 'Bearer frank:'.$SECRET{pw_write} } ],
+    [ 'user:password as X-API-Key'   => { 'X-API-Key' => 'frank:'.$SECRET{pw_write} } ],
+    [ 'a word after the Bearer key'  => { Authorization => 'Bearer '.$SECRET{key_write}.' extra' } ],
+    [ 'a word after the Basic data'  => { Authorization => basic_header( frank => $SECRET{pw_write} ).' extra' } ],
+    [ 'two keys in one header'       => { Authorization => 'Bearer '.$SECRET{key_write}.' '.$SECRET{key_read} } ],
+  );
+  for my $case (@cases) {
+    my ( $label, $headers ) = @$case;
+    req( $t, get_ok => '/types', $headers );
+    error_is( $t, 401, 'unauthorized', $label );
+  }
+};
+
+subtest 'Authorization wins over X-API-Key' => sub {
+  my $t = setup()->{t};
+  req( $t, get_ok => '/types', { Authorization => 'Bearer wrong', 'X-API-Key' => $SECRET{key_write} } );
+  error_is( $t, 401, 'unauthorized', 'a wrong Authorization, a right X-API-Key' );
+  req( $t, get_ok => '/types', { Authorization => basic_header( frank => 'wrong' ), 'X-API-Key' => $SECRET{key_write} } );
+  error_is( $t, 401, 'unauthorized', 'a wrong Basic, a right X-API-Key' );
+  req( $t, get_ok => '/types', { Authorization => 'Bearer '.$SECRET{key_write}, 'X-API-Key' => 'wrong' } )
+    ->status_is( 200, 'a right Authorization, a wrong X-API-Key' );
+  req( $t, post_ok => '/data/firma', { Authorization => 'Bearer '.$SECRET{key_read}, 'X-API-Key' => $SECRET{key_write} },
+    json => { data => { name => 'X' } } );
+  error_is( $t, 403, 'access_denied', 'the access is that of Authorization, not of X-API-Key' );
+};
+
+subtest 'secrets with non-ASCII characters are compared as UTF-8' => sub {
+  my %s = ( key => "Schl\x{FC}ssel-\x{E4}-\x{20AC}", user => "j\x{FC}rgen", pw => "p\x{E4}sswort-\x{F6}-\x{20AC}" );
+  # Text from a configuration file is decoded text, flagged as such.
+  my $latin = "p\x{E4}ss";
+  utf8::upgrade($latin);
+  my $t = rest_app( auth => {
+    keys  => [ { name => 'uni', key => $s{key}, access => 'write' } ],
+    users => [
+      { name => $s{user}, password => $s{pw}, access => 'write' },
+      { name => 'latin',  password => $latin, access => 'write' },
+    ],
+  } )->{t};
+  my $bytes = sub { encode( 'UTF-8', $_[0] ) };
+  $t->get_ok( '/types' => { Authorization => 'Bearer '.$bytes->( $s{key} ) } )->status_is( 200, 'key as UTF-8 bytes' );
+  $t->get_ok( '/types' => { 'X-API-Key' => $bytes->( $s{key} ) } )->status_is( 200, 'X-API-Key as UTF-8 bytes' );
+  $t->get_ok( '/types' => { Authorization => 'Basic '.b64_encode( $bytes->( $s{user}.':'.$s{pw} ), '' ) } )
+    ->status_is( 200, 'user and password as UTF-8 bytes' );
+  $t->get_ok( '/types' => { Authorization => 'Bearer '.$bytes->( $s{key} =~ s/\x{20AC}/e/r ) } );
+  error_is( $t, 401, 'unauthorized', 'another key' );
+  $t->get_ok( '/types' => { Authorization => 'Basic '.b64_encode( $bytes->("latin:p\x{E4}ss"), '' ) } )
+    ->status_is( 200, 'a password with one umlaut as UTF-8 bytes' );
+  $t->get_ok( '/types' => { Authorization => 'Basic '.b64_encode( "latin:p\xE4ss", '' ) } );
+  error_is( $t, 401, 'unauthorized', 'the same text as Latin-1 bytes' );
 };
 
 #### Valid credentials #########################################################

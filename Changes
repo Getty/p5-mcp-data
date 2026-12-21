@@ -73,4 +73,15 @@ Revision history for MCP-Data
     server may only read, record_search fails with internal like the
     writing tools; the reading tools still work.
   - MCP::Data::OpenAPI builds an OpenAPI 3.1.0 document from the live types
-    and tools, for the coming REST API.
+    and tools; every operation lists unauthorized (with authentication) and
+    not_found.
+  - New REST API: MCP::Data::REST (a Mojolicious application) and the
+    program mcp-data-api serve the tools as JSON over HTTP, with the same
+    checks and error codes, on the configuration file of mcp-data. Keys
+    (Bearer or X-API-Key) and users (Basic) with read or write access;
+    GET /openapi.json and, with api.swagger_ui, GET /docs. A body needs
+    Content-Type: application/json, ?_method= is refused, a request over
+    16 MiB is 413, and without credentials only a loopback Host is served
+    and only a loopback address may be listened on. Requires Mojolicious
+    9.49.
+  - The configuration refuses api.swagger_ui without api.openapi.

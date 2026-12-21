@@ -13,11 +13,13 @@ which an AI defines simple data types, stores records of them and queries them.
   contract test tells you whether your own backend keeps to it.
 - **Optional similarity search** through an embedding engine of
   [Langertha](https://metacpan.org/pod/Langertha).
+- **Also over HTTP.** `mcp-data-api` serves the same data as a REST API with an OpenAPI
+  document, for programs that do not speak MCP.
 
 MCP::Data is not on CPAN yet. Install it from a checkout, as described below.
 
 **Contents:** [Quick start](#quick-start) · [Command line](#command-line) ·
-[Configuration](#configuration) · [Tools](#tools) · [Types and fields](#types-and-fields) ·
+[Configuration](#configuration) · [REST API](#rest-api) · [Tools](#tools) · [Types and fields](#types-and-fields) ·
 [Records and references](#records-and-references) · [Queries](#queries) ·
 [Errors](#errors) · [The data directory](#the-data-directory) ·
 [Similarity search](#similarity-search) · [Using it from Perl](#using-it-from-perl) ·
@@ -75,6 +77,8 @@ To build an installable distribution instead, run `dzil build` with
 `cpanm MCP-Data-0.001.tar.gz`; that puts `mcp-data` on your `PATH`.
 
 ## Command line
+
+The options of `mcp-data`, the stdio server; `mcp-data-api` is described under [REST API](#rest-api).
 
 | Option | Meaning |
 |---|---|
@@ -192,10 +196,10 @@ mcp-data: --config /home/me/mcp-data.yaml: invalid_config
 - api.keys[0].key_env: environment variable MCP_DATA_KEY_REPORTING is not set
 ```
 
-**Secrets.** The file has one more section, `api`, with the keys and users of the coming
-REST server; `mcp-data` itself does not use it but checks it too. A key or password can be
-written into the file, or named by an environment variable with `key_env` or
-`password_env`, so the file holds no secret:
+**Secrets.** The file has one more section, `api`, with the keys and users of the
+[REST API](#rest-api); `mcp-data` itself does not use it but checks it too. A key or
+password can be written into the file, or named by an environment variable with `key_env`
+or `password_env`, so the file holds no secret:
 
 ```yaml
 api:
@@ -208,6 +212,117 @@ api:
 A variable that is not set, or empty, stops the server as a wrong file does. No error
 message ever shows a key or a password. Every key is described in
 [MCP::Data::Config](lib/MCP/Data/Config.pm).
+
+## REST API
+
+`mcp-data-api` serves the same data as a REST API over HTTP, for programs that do not
+speak MCP. It reads the same [configuration file](#configuration) as `mcp-data`, uses the
+same data directory and runs the same checks: a route calls the tool of the same name, so a
+wrong value comes back with the same error code and the same lines. Both programs may run
+at the same time on one directory; the backend locks every write.
+
+```sh
+mcp-data-api --config /home/me/mcp-data.yaml
+mcp-data-api --config /home/me/mcp-data.yaml --listen http://127.0.0.1:8080
+```
+
+The section `api` of the file configures it; every key is optional:
+
+```yaml
+api:
+  listen: http://127.0.0.1:3000      # default
+  keys:
+    - { name: reporting, key_env: MCP_DATA_KEY_REPORTING, access: read }
+  users:
+    - { name: frank, password_env: MCP_DATA_PW_FRANK, access: write }
+  openapi: true                      # default: serve /openapi.json
+  swagger_ui: false                  # default; true needs openapi and serves /docs
+```
+
+The server speaks plain HTTP; put a reverse proxy with TLS in front of it to reach it from
+the network. It ends on `SIGTERM` or `SIGINT` after the requests in flight, with status 0.
+The default address is `http://127.0.0.1:3000`; `--listen` wins over `api.listen` of the
+file, and neither may carry a query (`?fd=3`). Exit status: 0 after a signal, `--help` or
+`--version`; 1 when the data directory cannot be used or the address cannot be bound; 2 for
+a wrong command line or file and for a listen address that is not allowed.
+
+### Routes
+
+| Request | Tool | Success |
+|---|---|---|
+| `GET /types` | `type_list` | 200 |
+| `GET /types/{name}` | `type_get` | 200 |
+| `PUT /types/{name}` | `type_define` | 200 |
+| `DELETE /types/{name}` | `type_delete` | 200 |
+| `GET /data/{type}` | `record_query` | 200 |
+| `POST /data/{type}/query` | `record_query` | 200 |
+| `POST /data/{type}` | `record_create` | 201 |
+| `GET /data/{type}/{id}` | `record_get` | 200 |
+| `PATCH /data/{type}/{id}` | `record_update` | 200 |
+| `PUT /data/{type}/{id}` | `record_create` | 201 |
+| `DELETE /data/{type}/{id}` | `record_delete` | 200 |
+| `POST /data/{type}/search` | `record_search` | 200 (only with an embedding engine) |
+| `GET /openapi.json` | the OpenAPI document | 200 (`api.openapi`, on by default) |
+| `GET /docs` | Swagger UI | 200 (`api.swagger_ui`, off by default) |
+
+A body is a JSON object with the arguments of the tool that the path does not carry, and it
+needs `Content-Type: application/json`; with any other type, such as the `curl -d` default,
+the answer is `400 invalid_argument`. `GET /data/{type}` takes `filter` and `sort` as JSON
+text and `limit` and `offset` as numbers in the query string. The ids `query` and `search`
+are valid record ids: `GET`, `PATCH`, `PUT` and `DELETE` on `/data/{type}/query` reach the
+record, only `POST` runs a query.
+
+```sh
+curl -X POST localhost:3000/data/author -H 'Authorization: Bearer KEY' \
+  -H 'Content-Type: application/json' -d '{"data":{"name":"Lem"},"id":"lem"}'
+# 201 {"record":{"data":{"name":"Lem"},"id":"lem","type":"author"}}
+
+curl -G localhost:3000/data/author -H 'X-API-Key: KEY' \
+  --data-urlencode 'filter={"name":{"contains":"Lem"}}' --data-urlencode limit=10
+# 200 {"records":[...],"total":1,"warnings":[]}
+```
+
+### Answers and errors
+
+A success carries the result of the tool as it is. A failure carries the error of the tool:
+
+```json
+{"error":{"code":"type_protected","message":"type \"author\" is protected, it cannot be redefined","details":[]}}
+```
+
+| Status | Codes |
+|---|---|
+| 400 | `invalid_*`, `dangling_ref`, `not_searchable` |
+| 401 | `unauthorized`: no valid credentials |
+| 403 | `access_denied`, `schema_locked`, `type_protected` |
+| 404 | `unknown_type`, `unknown_record`, `not_found` (no such route) |
+| 409 | `record_exists`, `type_not_empty`, `type_referenced`, `type_incompatible` |
+| 413 | `request_too_large`: the request is over 16 MiB |
+| 502 | `embedding_failed` |
+| 500 | `unreadable_type`, `unreadable_record`, `internal` and any other code |
+
+`internal` carries a fixed text; its details go to stderr only, like every other path.
+
+### Authentication
+
+Without `api.keys` and `api.users` nothing is asked and every request may write, so the
+server then starts only on a loopback address and answers only requests whose `Host` is
+`localhost`, an address of `127.0.0.0/8` or `[::1]` (a web page cannot reach it by DNS
+rebinding). With keys or users, every request, `/openapi.json` and `/docs` included, needs
+one of:
+
+- `Authorization: Bearer KEY` or `X-API-Key: KEY` for a key of `api.keys`
+- HTTP Basic for a user and password of `api.users`
+
+Each entry has an `access`: `read` allows `GET` and the `POST` routes `query` and `search`,
+`write` allows everything. A missing or wrong secret is `401` with a `WWW-Authenticate`
+header for each kind configured; a read key that writes is `403 access_denied`. The server
+logs one line per request to stderr (method, path, status and the name of the key or user)
+and never a secret. A key sees all data: there are no tenants.
+
+A page on another site can send a `POST` with a form or `text/plain` body without asking.
+That is why a body is read only as `application/json`, and why `POST ?_method=DELETE` is
+refused.
 
 ## Tools
 
@@ -593,7 +708,8 @@ On purpose, in this version:
 - **One machine.** Several processes may write to a data directory; a lock file keeps them
   apart (see [The data directory](#the-data-directory)). Not on NFS or SMB, and not while
   someone edits the files by hand.
-- **stdio only.** No HTTP transport, no authentication, no users or tenants.
+- **No MCP over HTTP.** `mcp-data` speaks stdio. The [REST API](#rest-api) is a separate
+  program with keys and users, plain HTTP, and no tenants: every key sees all data.
 - **No joins, no OR.** A query covers one type; all conditions must hold.
 - **No ref check on delete.** Deleting a record leaves refs to it pointing to nothing.
 - **No indexes.** The YAML backend reads every record file of a type for each query and
@@ -605,6 +721,9 @@ On purpose, in this version:
 The full reference is the POD in the modules (`perldoc` after installing):
 
 - [mcp-data](bin/mcp-data): options, environment, client configuration
+- [mcp-data-api](bin/mcp-data-api): the REST server, its options and exit status
+- [MCP::Data::REST](lib/MCP/Data/REST.pm): routes, bodies, status codes, authentication
+- [MCP::Data::OpenAPI](lib/MCP/Data/OpenAPI.pm): the OpenAPI document and its limits
 - [MCP::Data::Config](lib/MCP/Data/Config.pm): every key of the configuration file
 - [MCP::Data](lib/MCP/Data.pm): every tool with its arguments and results, references, errors
 - [MCP::Data::Type](lib/MCP/Data/Type.pm): field types and how strictly values are checked

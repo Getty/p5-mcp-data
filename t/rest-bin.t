@@ -55,6 +55,18 @@ sub run_bin {
   return { finished => $finished, exit => ( $finished ? $? >> 8 : undef ), out => $out, err => $err };
 }
 
+# Every server this test starts, so that the END block can stop one a failed
+# or dying subtest left behind: no server outlives the test.
+my @STARTED;
+
+END {
+  for my $run (@STARTED) {
+    next unless $run->{h} && eval { $run->{h}->pumpable };
+    diag('mcp-data-api was left running, stopping it');
+    eval { $run->{h}->kill_kill( grace => 2 ) };
+  }
+}
+
 # Starts the server and waits until $url answers (any HTTP status). Returns
 # { h, out, err, up } with the IPC::Run harness; the caller stops it.
 sub start_bin {
@@ -63,6 +75,7 @@ sub start_bin {
   my $in  = '';
   $run{timer} = timeout( $TIMEOUT * 2 );
   $run{h} = start cmd(@args), \$in, \$run{out}, \$run{err}, $run{timer};
+  push @STARTED, \%run;
   my $ua = Mojo::UserAgent->new( connect_timeout => 1, request_timeout => 3 );
   my $until = time + $TIMEOUT;
   while ( time < $until ) {
@@ -126,6 +139,26 @@ subtest 'no credentials and a non-loopback address: status 2' => sub {
   my $empty = write_config( $tmp, "dir: data\napi:\n  listen: http://0.0.0.0:$port\n  keys: []\n  users: []\n" );
   $r = run_bin( '--config', "$empty" );
   is( $r->{exit}, 2, 'empty keys and users count as none: status 2' );
+};
+
+subtest 'a listen address with a query: status 2' => sub {
+  my $tmp  = tempdir;
+  my $port = free_port();
+  my $file = write_config( $tmp, "dir: data\n" );
+  # Mojo::Server::Daemon reads fd=N from the query and listens on that file
+  # descriptor, whatever host the address names: no loopback check would hold.
+  for my $listen ( 'http://127.0.0.1:'.$port.'?fd=3', 'http://127.0.0.1:'.$port.'?reuse=1', 'http://localhost:'.$port.'?' ) {
+    my $r = run_bin( '--config', "$file", '--listen', $listen );
+    is( $r->{exit}, 2, '--listen '.$listen.': status 2' );
+    like( $r->{err}, qr/query/i, 'stderr says why' );
+  }
+  my $in_file = write_config( $tmp, "dir: data\napi:\n  listen: http://127.0.0.1:$port?fd=3\n" );
+  my $r = run_bin( '--config', "$in_file" );
+  is( $r->{exit}, 2, 'api.listen with a query in the file: status 2' );
+  my $keyed = write_config( $tmp, "dir: data\napi:\n  keys:\n    - { name: admin, key: $SECRET_KEY, access: write }\n" );
+  $r = run_bin( '--config', "$keyed", '--listen', 'http://0.0.0.0:'.$port.'?fd=3' );
+  is( $r->{exit}, 2, 'also with credentials: status 2' );
+  secret_free( $r->{err}.$r->{out}, 'the refusal' );
 };
 
 subtest 'wrong command line or configuration: status 2' => sub {
@@ -225,5 +258,7 @@ subtest 'api.listen from the file' => sub {
   ok( $run->{up}, 'answers on the address of the file' ) or diag( 'stderr: '.$run->{err} );
   is( stop_bin($run), 0, 'SIGTERM: status 0' );
 };
+
+is( scalar( grep { $_->{h} && $_->{h}->pumpable } @STARTED ), 0, 'no server is left running' );
 
 done_testing;

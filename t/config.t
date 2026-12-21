@@ -426,11 +426,26 @@ subtest 'openapi and swagger_ui must be booleans' => sub {
   $err = error_of( sub { MCP::Data::Config->load("$file") } );
   config_error_ok( $err, qr/^api\.openapi$/, 'openapi: yes in YAML' );
 
-  $file = write_config("dir: /tmp/x\napi:\n  openapi: false\n  swagger_ui: true\n");
+  $file = write_config("dir: /tmp/x\napi:\n  openapi: true\n  swagger_ui: false\n");
   my $config = eval { MCP::Data::Config->load("$file") };
   ok( blessed $config, 'true and false accepted' ) or return diag $@;
-  is( $config->api->{openapi},    0, 'openapi false is 0' );
-  is( $config->api->{swagger_ui}, 1, 'swagger_ui true is 1' );
+  is( $config->api->{openapi},    1, 'openapi true is 1' );
+  is( $config->api->{swagger_ui}, 0, 'swagger_ui false is 0' );
+};
+
+subtest 'swagger_ui needs openapi' => sub {
+  my $err = error_of( sub { MCP::Data::Config->new( dir => '/tmp/x', api => { openapi => 0, swagger_ui => 1 } ) } );
+  config_error_ok( $err, qr/^api\.swagger_ui$/, 'openapi false, swagger_ui true' );
+  like( $err->details->[0]{reason} // '', qr/openapi/, 'the reason names openapi' );
+
+  my $file = write_config("dir: /tmp/x\napi:\n  openapi: false\n  swagger_ui: true\n");
+  $err = error_of( sub { MCP::Data::Config->load("$file") } );
+  config_error_ok( $err, qr/^api\.swagger_ui$/, 'the same in a file' );
+
+  my $config = eval { MCP::Data::Config->new( dir => '/tmp/x', api => { swagger_ui => 1 } ) };
+  ok( blessed $config, 'swagger_ui with the default openapi is fine' ) or diag $@;
+  $config = eval { MCP::Data::Config->new( dir => '/tmp/x', api => { openapi => 0, swagger_ui => 0 } ) };
+  ok( blessed $config, 'both off is fine' ) or diag $@;
 };
 
 subtest 'a *_env variable that is set but empty' => sub {

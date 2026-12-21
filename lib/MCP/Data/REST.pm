@@ -62,8 +62,12 @@ carries: C<POST /data/contact> takes C<< { "data": {...}, "id": "..." } >>, C<PA
 C<PUT> on a record take C<< { "data": {...} } >>, C<PUT /types/{name}> takes C<fields>,
 C<description> and C<embed>, C<POST .../query> takes C<filter>, C<sort>, C<limit> and
 C<offset>, C<POST .../search> takes C<text>, C<limit> and C<filter>. An empty body counts
-as C<{}>. A body that is no JSON object, and a body that names an argument the path
-carries, are C<invalid_argument>. C<GET /data/{type}> takes C<filter> and C<sort> as JSON
+as C<{}>. A body needs C<Content-Type: application/json> (with parameters such as
+C<charset>); with another type, a form or C<text/plain> that a page on another site can
+send without asking, it is C<invalid_argument>. A body that is no JSON object, and a body
+that names an argument the path carries, are C<invalid_argument>. A request with
+C<?_method=...> is C<invalid_argument> too: Mojolicious would run a C<POST> as the method
+named there. C<GET /data/{type}> takes C<filter> and C<sort> as JSON
 text and C<limit> and C<offset> in the query string; C<filter> or C<sort> that is no JSON
 text is C<invalid_argument>, any other query parameter goes to the tool, which refuses
 it.
@@ -86,6 +90,7 @@ with the status by code:
   403   access_denied, schema_locked, type_protected
   404   unknown_type, unknown_record, not_found (no such route)
   409   record_exists, type_not_empty, type_referenced, type_incompatible
+  413   request_too_large: the request is over the size limit, 16 MiB
   502   embedding_failed
   500   unreadable_type, unreadable_record, internal and any other code
 
@@ -95,7 +100,9 @@ exception in this class itself is handled the same way.
 =head2 Authentication
 
 With L</auth> empty every request is allowed with write access; L<mcp-data-api> then
-listens only on a loopback address. Otherwise each request needs one of:
+listens only on a loopback address, and a request is served only when its C<Host> header
+names C<localhost>, an address of C<127.0.0.0/8> or C<[::1]>, so that a page cannot reach
+the server through DNS rebinding; any other C<Host> is C<403> C<access_denied>. Otherwise each request needs one of:
 
   Authorization: Bearer <key>      a key of auth.keys
   X-API-Key: <key>                 a key of auth.keys
@@ -109,7 +116,7 @@ C<WWW-Authenticate> header per kind configured: C<Bearer realm="mcp-data"> for k
 (with C<error="invalid_token"> when a token was sent), C<Basic realm="mcp-data",
 charset="UTF-8"> for users. Access C<read> allows C<GET> and C<POST> on C<query> and
 C<search>; any other request is C<403> C<access_denied>. C</openapi.json> and C</docs>
-need the same credentials as the data.
+need the same credentials as the data. An unknown route is C<404> without asking for credentials.
 
 =head2 Access log
 
@@ -278,8 +285,7 @@ sub _check_request {
     my $max = $req->max_message_size;
     return $self->_error( $c, {
       code    => 'request_too_large',
-      message => 'request too large: '.( $req->error // {} )->{message}
-        .( $max ? ', the limit for a whole request is '.$max.' bytes' : '' ),
+      message => 'request too large'.( $max ? ', the limit for a whole request is '.$max.' bytes' : '' ),
       details => [],
     } );
   }
@@ -445,7 +451,7 @@ sub _call {
 sub _body_args {
   my ( $self, $c ) = @_;
   my $body = $c->req->body;
-  return {} unless length $body;
+  return {} unless length $body || $c->req->content->is_multipart;
   # Only JSON: a form or text/plain body is what a page on another site can
   # send without asking (CSRF).
   my $type = $c->req->headers->content_type // '';
