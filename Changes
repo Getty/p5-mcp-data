@@ -1,98 +1,31 @@
 Revision history for MCP-Data
 
 {{$NEXT}}
-  - Data type definitions (MCP::Data::Type) with string, integer, number,
-    boolean, date, list and ref fields; records are checked and normalized
-    against their type, failures raise MCP::Data::Error with a code.
-  - Query filters (MCP::Data::Filter): per-field operators checked against
-    the type, sort on several fields, strict limit and offset paging.
-  - Pluggable backends: the MCP::Data::Role::Backend interface and the
-    optional MCP::Data::Role::Backend::Vectors for similarity search.
-  - MCP::Data::Backend::YAML keeps one directory per type and one YAML file
-    per record, answers filtered queries and holds a cosine vector index.
-    Record files it cannot read come back as warnings that say why (cannot
-    be read, not valid UTF-8, not valid YAML), as do files whose name is no
-    valid record id; hidden files are passed over.
-  - MCP::Data::Test::Backend ships the contract test another backend runs
-    to prove it fits; the vector methods must throw unknown_type for a
-    missing type, and an optional break_type hook checks that load_type of
-    a broken definition throws unreadable_type.
-  - The MCP::Data server with nine tools: type_define, type_list, type_get
-    and type_delete for data types, record_create, record_get,
-    record_update, record_delete and record_query for records; failures come
-    back as tool results with an error code and one line per detail, each
-    detail once (a message that only repeats them gives their count, e.g.
-    "invalid_data: 1 problem"). The description of every required parameter
-    starts with "Required.". A record id may also be sent as a whole JSON
-    number from 0 up and is used as its decimal text, so 1984 is the id
-    "1984". type_delete refuses a type that other types
-    refer to and names every one of them; record_delete leaves refs from
-    other records in place and says so. A type whose stored
-    definition cannot be read gives unreadable_type; type_list and
-    type_delete skip it and name it in their warnings.
-  - MCP::Data->new refuses a backend that does not do
-    MCP::Data::Role::Backend with invalid_argument; server is built, never
-    taken from new. A subclass that overrides error_class still gets the
-    error codes of the backend, types and filters, not internal.
-  - Optional embedding through a Langertha engine (MCP::Data::Embedder) and
-    similarity search over the records of a type (MCP::Data::Search), kept
-    current in the YAML backend's vector index. With an embedder set the
-    server adds the record_search tool (new refuses an embedder whose
-    backend cannot store vectors; type_define's embed says it needs such a
-    server), indexes records on create and update and removes them on
-    delete; an index failure comes back as a warning in
-    the result, never as a failed write. An error message from an engine or
-    the YAML parser reaches the client as its first line, cut to 2000
-    characters (the word the cut breaks off dropped), with every file
-    location removed and every word holding a / or \ shown as [path]; only
-    a word that is a whole http(s) URL stays, reduced to host, optional
-    port and path, so a user:password@ never reaches the client, even with
-    a raw /, ? or # in the password.
-  - The mcp-data command runs the server over stdio on a YAML data
-    directory (--dir); --embedding-engine, --embedding-model and
-    --embedding-url set up the embedder. --config FILE reads a YAML
-    configuration (MCP::Data::Config) with the data directory (relative to
-    the file), the embedding and the settings for API keys, users and
-    schema; secrets may come from the environment through key_env and
-    password_env. The file is checked strictly and a problem fails with
-    invalid_config, naming the field; options on the command line win over
-    the file.
-  - Type rules from the configuration: MCP::Data->new takes schema and
-    protected_types, with the method is_protected. With schema: locked the
-    AI cannot use type_define or type_delete (schema_locked; the tools are
-    not listed). Every configured type is created or brought to its
-    definition at start, all or none (a failed write rolls back), and is
-    protected afterwards: redefining or deleting it fails with
-    type_protected, type_list and type_get show protected: true. mcp-data
-    exits 1 and names each problem when a configured type does not fit the
-    stored data.
-  - Several processes, such as the MCP server and a second one, may write
-    the same data directory: every writing tool and record_search run under
-    the backend's optional with_write_lock, which the YAML backend holds as
-    a lock on the file .lock in the data directory. On a data directory the
-    server may only read, record_search fails with internal like the
-    writing tools; the reading tools still work.
-  - MCP::Data::OpenAPI builds an OpenAPI 3.1.0 document from the live types
-    and tools; every operation lists unauthorized (with authentication) and
-    not_found.
-  - New REST API: MCP::Data::REST (a Mojolicious application) and the
-    program mcp-data-api serve the tools as JSON over HTTP, with the same
-    checks and error codes, on the configuration file of mcp-data. Keys
-    (Bearer or X-API-Key) and users (Basic) with read or write access;
-    GET /openapi.json and, with api.swagger_ui, GET /docs. A body needs
-    Content-Type: application/json, ?_method= is refused, a request over
-    16 MiB is 413, and without credentials only a loopback Host is served
-    and only a loopback address may be listened on. Requires Mojolicious
+  - MCP::Data serves typed data to an AI over MCP: type_define, type_list,
+    type_get, type_delete, record_create, record_get, record_update,
+    record_delete and record_query. Types (string, integer, number, boolean,
+    date, list, ref) check and normalize every record; failures come back as
+    a tool result with an error code and one line per detail.
+  - Query filters with per-field operators, sort on several fields and
+    limit/offset paging.
+  - Pluggable backends (MCP::Data::Role::Backend, optional ::Vectors); the
+    YAML backend keeps one file per record and reports unreadable files as
+    warnings. MCP::Data::Test::Backend is the contract test for new backends.
+  - Optional similarity search: an embedding engine (Langertha) adds the tool
+    record_search; a failed index write is a warning, never a failed write.
+    Error texts from engines and parsers show no file locations, paths or
+    URL credentials.
+  - The mcp-data command runs the server on a YAML data directory over stdio,
+    with --embedding-* options or a strict YAML configuration (--config) for
+    the data directory, embedding, API keys, users and schema.
+  - schema: locked hides type_define and type_delete; configured types are
+    created at start, all or none, and protected afterwards.
+  - Several processes may write one data directory: writes and record_search
+    run under a lock on .lock in it.
+  - REST API: MCP::Data::REST and mcp-data-api serve the tools as JSON over
+    HTTP with the same checks and codes. Keys (Bearer, X-API-Key) and users
+    (Basic) with read or write access; /openapi.json (MCP::Data::OpenAPI)
+    and, with api.swagger_ui, /docs. A body needs Content-Type
+    application/json, ?_method= is refused, a request over 16 MiB is 413;
+    without credentials only a loopback Host is served. Requires Mojolicious
     9.49.
-  - The configuration refuses api.swagger_ui without api.openapi.
-  - type_define reports an unknown field in embed once, also when embed
-    lists it twice.
-  - record_search keeps answering when the vector index cannot be written:
-    it searches the index there is, and warnings names the type with
-    "index not updated". Tool texts name no file format of one backend.
-  - Error texts of an embedding engine show a reason it states twice, such
-    as a refused connection, once. mcp-data prints no source location when
-    --dir cannot be used.
-  - MCP::Data::Test::Backend checks the invalid_argument errors of
-    reset_vectors, nearest_vectors and put_vector before reset_vectors;
-    an optional break_record hook checks unreadable_record.
