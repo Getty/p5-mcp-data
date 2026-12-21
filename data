@@ -1,0 +1,18 @@
+---
+class: standard
+completed: 2026-12-21T08:10:38Z
+created: 2026-12-10T03:50:34Z
+id: 44
+priority: high
+started: 2026-12-21T08:10:38Z
+status: done
+tags:
+- api
+- config
+title: Live-Probe REST und MCP gleichzeitig
+updated: 2026-12-21T08:10:38Z
+---
+
+Bauplan docs/superpowers/plans/2026-12-10-config-and-rest-api.md, Aufgabe 7. Entwurf docs/superpowers/specs/2026-12-10-config-and-rest-api-design.md, Fakten docs/research/rest-api.md. Owner: 'einfach loslegen mit dem sicheren Weg'.
+
+2026-12-21 08:09 Live-Probe lokal (Loopback, Tempdir): 25 REST- und 25 MCP-Schreibzugriffe gleichzeitig, 51 Datensaetze, kein Fehler; beide Seiten lesen/loeschen gegenseitig.
