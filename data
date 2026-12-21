@@ -1,0 +1,17 @@
+---
+class: standard
+completed: 2026-12-21T08:42:26Z
+created: 2026-12-10T04:56:55Z
+id: 49
+priority: low
+started: 2026-12-21T08:42:26Z
+status: done
+tags:
+- tests
+title: 't/tools-new.t: Testluecken aus k36'
+updated: 2026-12-21T08:42:26Z
+---
+
+Aus k36 Review, Mutanten in rev-k36/mut: (1) Unterklasse mit error_class: record_search mit limit 101 und unbekanntem Filterfeld muss beide Details liefern (m11). (2) _unindex-Fangstelle mit Unterklasse (m10). (3) Reihenfolge in BUILD: Backend ohne Rolle plus Embedder gibt den backend-Fehler (m5c). (4) Fehler einer Unterklasse sind von der Klasse der Unterklasse (_throw, m12). Check: prove -lr t, alle Mutanten tot.
+
+Aus k39 Review 2: Test, dass das Rueckrollen nach einem gescheiterten Schritt weiterlaeuft und den urspruenglichen Fehler wirft (Mutant r5 in rev-k39/mut2).
