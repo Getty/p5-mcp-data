@@ -1,0 +1,17 @@
+---
+class: standard
+completed: 2026-12-25T04:11:27Z
+created: 2026-12-21T08:09:53Z
+id: 50
+priority: low
+started: 2026-12-25T03:30:56Z
+status: done
+tags:
+- refactor
+title: Setup-Code von bin/mcp-data und bin/mcp-data-api teilen (MCP::Data::Setup)
+updated: 2026-12-25T04:11:27Z
+---
+
+Aus Review der REST-Karte: der Setup-Code beider Programme ist doppelt. Eigene Karte, kein Umbau in der REST-Runde.
+
+Umgebaut im Worktree nacht, uncommitted: lib/MCP/Data/Setup.pm, beide bin/, t/rest-bin.t (+3 Tests). Dabei zwei Fehler nur in mcp-data-api behoben (Perl-Ort in Verzeichnis-Fehlern, fehlendes Zeilenende beim Embedding-Fehler). prove 734 und dzil test 750 grün. Offen: 'cannot listen' zeigt weiter den Perl-Ort.
