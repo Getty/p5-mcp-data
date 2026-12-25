@@ -5,11 +5,9 @@
 use strict;
 use warnings;
 use Getopt::Long qw( GetOptions );
-use Scalar::Util qw( blessed );
 use MCP::Data;
-use MCP::Data::Backend::YAML;
-use MCP::Data::Config;
 use MCP::Data::Embedder;
+use MCP::Data::Setup;
 
 our $VERSION = '0.001';
 
@@ -61,26 +59,7 @@ Usage: mcp-data --dir DIR [options]
   --version                 show the version
 USAGE
 
-sub usage_error {
-  my ( $message ) = @_;
-  print STDERR 'mcp-data: '.$message."\n" if defined $message;
-  print STDERR $USAGE;
-  exit 2;
-}
-
-# A wrong configuration file is no wrong command line: its problems, one per
-# line, without the usage. MCP::Data::Config keeps every secret out of them.
-sub config_error {
-  my ( $file, $err ) = @_;
-  if ( blessed $err && $err->isa('MCP::Data::Error') ) {
-    print STDERR 'mcp-data: --config '.$file.': '.$err->code."\n";
-    print STDERR '- '.$_->{field}.': '.$_->{reason}."\n" for @{ $err->details || [] };
-  }
-  else {
-    print STDERR 'mcp-data: --config '.$file.': '.$err;
-  }
-  exit 2;
-}
+my $setup = MCP::Data::Setup->new( program => 'mcp-data', usage => $USAGE );
 
 my %opt;
 GetOptions(
@@ -92,7 +71,7 @@ GetOptions(
   'embedding-url=s',
   'help',
   'version',
-) or usage_error();
+) or $setup->usage_error();
 
 =head1 OPTIONS
 
@@ -160,17 +139,13 @@ if ( $opt{version} ) {
   exit 0;
 }
 
-usage_error('unexpected argument: '.join(' ', @ARGV)) if @ARGV;
+$setup->usage_error('unexpected argument: '.join(' ', @ARGV)) if @ARGV;
 
-my $config;
-if ( defined $opt{config} ) {
-  $config = eval { MCP::Data::Config->load( $opt{config} ) };
-  config_error( $opt{config}, $@ ) unless $config;
-}
+my $config = defined $opt{config} ? $setup->load_config( $opt{config} ) : undef;
 
 # Options on the command line win, each on its own, over the file.
 my $dir = $opt{dir} // ( $config ? $config->dir : undef );
-usage_error('--dir is required') unless defined $dir && length $dir;
+$setup->usage_error('--dir is required') unless defined $dir && length $dir;
 # Messages about the directory name where it came from.
 my $dir_source =defined $opt{dir} ? '--dir '.$dir : 'dir '.$dir.' of --config '.$opt{config};
 
@@ -189,48 +164,19 @@ if ( defined $embedding{engine} ) {
       url    => $embedding{url},
     );
   };
-  usage_error( ( defined $opt{'embedding-engine'} ? '--embedding-engine' : 'embedding.engine in --config' ).': '.$@ )
+  $setup->usage_error( ( defined $opt{'embedding-engine'} ? '--embedding-engine' : 'embedding.engine in --config' ).': '.$@ )
     unless $embedder;
 }
 elsif ( defined $embedding{model} || defined $embedding{url} ) {
-  usage_error('--embedding-model and --embedding-url need --embedding-engine');
+  $setup->usage_error('--embedding-model and --embedding-url need --embedding-engine');
 }
 
-# The program's own place ("at lib/X.pm line 12.") ends a Perl error; it helps
-# nobody who runs the program.
-sub without_location {
-  my ( $text ) = @_;
-  $text =~ s/\s+at \S+ line \d+\.?\s*\z//;
-  $text =~ s/\s+\z//;
-  return $text;
-}
-
-my $backend = eval { MCP::Data::Backend::YAML->new( dir => $dir ) };
-unless ($backend) {
-  print STDERR 'mcp-data: cannot use '.$dir_source.': '.without_location($@)."\n";
-  exit 1;
-}
-
-# new brings the types of the file into the directory; one it cannot bring
-# there (stored records that do not fit) stops the program with the reasons.
-my $data = eval {
-  MCP::Data->new(
-    backend => $backend,
-    $embedder ? ( embedder => $embedder ) : (),
-    $config ? ( schema => $config->schema, protected_types => $config->types ) : (),
-  );
-};
-unless ($data) {
-  my $err = $@;
-  if ( blessed $err && $err->isa('MCP::Data::Error') ) {
-    print STDERR 'mcp-data: cannot use '.$dir_source.': '.$err->code.': '.$err->message."\n";
-    print STDERR '- '.( $_->{field} // $_->{id} // '' ).': '.( $_->{reason} // '' )."\n" for @{ $err->details || [] };
-  }
-  else {
-    print STDERR 'mcp-data: cannot use '.$dir_source.': '.without_location($err)."\n";
-  }
-  exit 1;
-}
+my $data = $setup->load_data(
+  dir      => $dir,
+  where    => $dir_source,
+  config   => $config,
+  embedder => $embedder,
+);
 
 my $server = $data->server;
 $server->log->handle( \*STDERR );

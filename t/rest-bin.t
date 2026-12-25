@@ -184,6 +184,41 @@ YAML
   secret_free( $r->{err}.$r->{out}, 'config error' );
 };
 
+subtest 'dir that cannot be used: exit 1, one line, no source location' => sub {
+  my $tmp = tempdir;
+  $tmp->child('eine-datei')->spew_utf8("no directory\n");
+  my $file = write_config( $tmp, "dir: eine-datei/daten\n" );
+  my $r = run_bin( '--config', "$file", '--listen', 'http://127.0.0.1:'.free_port() );
+  is( $r->{exit}, 1, 'status 1' );
+  like( $r->{err}, qr/\Amcp-data-api: cannot use dir \S+daten: \S/, 'stderr names the directory' ) or diag $r->{err};
+  unlike( $r->{err}, qr/\bat \S+ line \d+/, 'no "at FILE line N" of the program' );
+  is( scalar( () = $r->{err} =~ /\n/g ), 1, 'one line' ) or diag $r->{err};
+};
+
+subtest 'types that cannot be written: exit 1, one line, no source location' => sub {
+  plan skip_all => 'root ignores directory permissions' unless $>;
+  my $tmp = tempdir;
+  my $dir = $tmp->child('data');
+  $dir->mkpath;
+  chmod 0500, "$dir" or die 'cannot chmod: '.$!;
+  my $file = write_config( $tmp, "dir: data\ntypes:\n  firma:\n    fields:\n      name: { type: string }\n" );
+  my $r = run_bin( '--config', "$file", '--listen', 'http://127.0.0.1:'.free_port() );
+  chmod 0700, "$dir";
+  is( $r->{exit}, 1, 'status 1' );
+  like( $r->{err}, qr/\Amcp-data-api: cannot use dir \Q$dir\E: \S/, 'stderr names the directory' ) or diag $r->{err};
+  unlike( $r->{err}, qr/\bat \S+ line \d+/, 'no "at FILE line N" of the program' );
+  is( scalar( () = $r->{err} =~ /\n/g ), 1, 'one line' ) or diag $r->{err};
+};
+
+subtest 'an embedding engine that cannot be set up: exit 2, a finished line' => sub {
+  my $tmp  = tempdir;
+  my $file = write_config( $tmp, "dir: data\nembedding:\n  engine: ../Evil\n" );
+  my $r = run_bin( '--config', "$file", '--listen', 'http://127.0.0.1:'.free_port() );
+  is( $r->{exit}, 2, 'status 2' );
+  like( $r->{err}, qr/\Amcp-data-api: --config \S+: embedding\.engine: invalid_argument: [^\n]+\n\z/, 'one line, ended' )
+    or diag $r->{err};
+};
+
 #### Running ###################################################################
 
 subtest 'with credentials on loopback: serves, logs no secret, ends on SIGTERM' => sub {

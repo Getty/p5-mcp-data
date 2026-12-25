@@ -8,12 +8,10 @@ use Getopt::Long qw( GetOptions );
 use Mojo::IOLoop;
 use Mojo::Server::Daemon;
 use Mojo::URL;
-use Scalar::Util qw( blessed );
 use MCP::Data;
-use MCP::Data::Backend::YAML;
-use MCP::Data::Config;
 use MCP::Data::Embedder;
 use MCP::Data::REST;
+use MCP::Data::Setup;
 
 our $VERSION = '0.001';
 
@@ -55,26 +53,7 @@ Usage: mcp-data-api --config FILE [--listen URL]
   --version       show the version
 USAGE
 
-sub usage_error {
-  my ( $message ) = @_;
-  print STDERR 'mcp-data-api: '.$message."\n" if defined $message;
-  print STDERR $USAGE;
-  exit 2;
-}
-
-# One line per problem, without the usage. MCP::Data::Config keeps every
-# secret out of them.
-sub config_error {
-  my ( $file, $err ) = @_;
-  if ( blessed $err && $err->isa('MCP::Data::Error') ) {
-    print STDERR 'mcp-data-api: --config '.$file.': '.$err->code."\n";
-    print STDERR '- '.$_->{field}.': '.$_->{reason}."\n" for @{ $err->details || [] };
-  }
-  else {
-    print STDERR 'mcp-data-api: --config '.$file.': '.$err;
-  }
-  exit 2;
-}
+my $setup = MCP::Data::Setup->new( program => 'mcp-data-api', usage => $USAGE );
 
 # A start the configuration or the address forbids: the reason, no usage.
 sub start_error {
@@ -98,7 +77,7 @@ GetOptions(
   'listen=s',
   'help',
   'version',
-) or usage_error();
+) or $setup->usage_error();
 
 =head1 OPTIONS
 
@@ -140,14 +119,13 @@ if ( $opt{version} ) {
   exit 0;
 }
 
-usage_error('unexpected argument: '.join(' ', @ARGV)) if @ARGV;
-usage_error('--config is required') unless defined $opt{config} && length $opt{config};
+$setup->usage_error('unexpected argument: '.join(' ', @ARGV)) if @ARGV;
+$setup->usage_error('--config is required') unless defined $opt{config} && length $opt{config};
 
-my $config = eval { MCP::Data::Config->load( $opt{config} ) };
-config_error( $opt{config}, $@ ) unless $config;
+my $config = $setup->load_config( $opt{config} );
 
 my $dir = $config->dir;
-config_error( $opt{config}, "dir is required\n" ) unless defined $dir && length $dir;
+$setup->config_error( $opt{config}, "dir is required\n" ) unless defined $dir && length $dir;
 
 my $api    = $config->api;
 my $listen = $opt{listen} // $api->{listen};
@@ -171,36 +149,15 @@ if ( my $embedding = $config->embedding ) {
       url    => $embedding->{url},
     );
   };
-  config_error( $opt{config}, 'embedding.engine: '.$@ ) unless $embedder;
+  $setup->config_error( $opt{config}, 'embedding.engine: '.$@ ) unless $embedder;
 }
 
-my $backend = eval { MCP::Data::Backend::YAML->new( dir => $dir ) };
-unless ($backend) {
-  print STDERR 'mcp-data-api: cannot use dir '.$dir.': '.$@;
-  exit 1;
-}
-
-# new brings the types of the file into the directory; one it cannot bring
-# there (stored records that do not fit) stops the program with the reasons.
-my $data = eval {
-  MCP::Data->new(
-    backend         => $backend,
-    schema          => $config->schema,
-    protected_types => $config->types,
-    $embedder ? ( embedder => $embedder ) : (),
-  );
-};
-unless ($data) {
-  my $err = $@;
-  if ( blessed $err && $err->isa('MCP::Data::Error') ) {
-    print STDERR 'mcp-data-api: cannot use dir '.$dir.': '.$err->code.': '.$err->message."\n";
-    print STDERR '- '.( $_->{field} // $_->{id} // '' ).': '.( $_->{reason} // '' )."\n" for @{ $err->details || [] };
-  }
-  else {
-    print STDERR 'mcp-data-api: cannot use dir '.$dir.': '.$err;
-  }
-  exit 1;
-}
+my $data = $setup->load_data(
+  dir      => $dir,
+  where    => 'dir '.$dir,
+  config   => $config,
+  embedder => $embedder,
+);
 
 my $app = eval {
   MCP::Data::REST->new(
@@ -210,7 +167,7 @@ my $app = eval {
     swagger_ui => $api->{swagger_ui},
   );
 };
-config_error( $opt{config}, 'api: '.$@ ) unless $app;
+$setup->config_error( $opt{config}, 'api: '.$@ ) unless $app;
 
 # The daemon directly, not the Mojolicious command layer, which reads @ARGV
 # and the environment. SIGTERM and SIGINT stop it gracefully: requests in
