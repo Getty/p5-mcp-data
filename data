@@ -1,0 +1,11 @@
+---
+class: standard
+created: 2026-12-25T04:11:35Z
+id: 51
+priority: low
+status: backlog
+title: 'mcp-data-api: "cannot listen" shows the perl source line'
+updated: 2026-12-25T04:11:35Z
+---
+
+bin/mcp-data-api appends the raw error to "cannot listen on ...", which ends in "at FILE line N.". Directory errors go through a helper in MCP::Data::Setup that removes that part.
